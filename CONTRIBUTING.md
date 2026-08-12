@@ -11,14 +11,14 @@ npm run dev          # starts Electron app
 
 ## Branch Rules
 
-- **Never push directly to `main` or `dev`**
-- Always create a feature branch from `dev`:
+- **Never push directly to `main` or `test`**
+- Always create a feature branch from `test`:
   ```bash
-  git checkout dev
-  git pull origin dev
+  git checkout test
+  git pull origin test
   git checkout -b feature/your-task-name
   ```
-- When done, push and create a PR to `dev`
+- When done, push and create a PR to `test`
 - Only the project lead merges PRs
 
 ## Naming Conventions
