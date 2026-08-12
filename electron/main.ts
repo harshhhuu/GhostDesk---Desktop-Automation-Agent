@@ -46,6 +46,10 @@ function createWindow(): void {
   }
 }
 
+import { PythonBridge } from './python-bridge'
+
+const pythonBridge = new PythonBridge()
+
 // IPC Handlers
 ipcMain.handle('window:minimize', () => mainWindow?.minimize())
 ipcMain.handle('window:maximize', () => {
@@ -57,7 +61,35 @@ ipcMain.handle('window:maximize', () => {
 })
 ipcMain.handle('window:close', () => mainWindow?.close())
 
+// API Settings persistence IPC handlers
+ipcMain.handle('settings:save', async (_, apiKey: string) => {
+  try {
+    const res = await fetch('http://127.0.0.1:8765/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiKey })
+    })
+    return await res.json()
+  } catch (err) {
+    console.error('Failed to save settings to Python backend:', err)
+    return { status: 'error', error: String(err) }
+  }
+})
+
+ipcMain.handle('settings:load', async () => {
+  try {
+    const res = await fetch('http://127.0.0.1:8765/api/settings')
+    return await res.json()
+  } catch (err) {
+    console.error('Failed to load settings from Python backend:', err)
+    return { apiKey: '' }
+  }
+})
+
 app.whenReady().then(() => {
+  // Start Python subprocess
+  pythonBridge.start()
+  
   createWindow()
 
   // Register global hotkey
@@ -77,7 +109,12 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   globalShortcut.unregisterAll()
+  
+  // Stop Python subprocess on exit
+  pythonBridge.stop()
+  
   if (process.platform !== 'darwin') {
     app.quit()
   }
 })
+

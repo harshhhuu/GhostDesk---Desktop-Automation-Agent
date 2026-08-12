@@ -2,7 +2,7 @@
 
 export type ViewType = 'chat' | 'liveview' | 'tasks' | 'tools' | 'settings'
 
-export type AgentStatus = 'idle' | 'working' | 'error'
+export type AgentStatus = 'idle' | 'working' | 'error' | 'offline'
 
 export type MessageRole = 'user' | 'assistant' | 'system'
 

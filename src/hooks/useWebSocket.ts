@@ -1,0 +1,164 @@
+import { useEffect, useRef, useCallback } from 'react';
+import { useAppStore } from '../stores/appStore';
+import { ChatMessage, Task, PlanStep } from '../stores/types';
+
+const WS_URL = 'ws://127.0.0.1:8765/ws';
+
+export function useWebSocket() {
+  const ws = useRef<WebSocket | null>(null);
+  const reconnectTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  
+  const { 
+    addMessage, 
+    setAgentStatus, 
+    addTask,
+    updateTask,
+    setActiveTask,
+    setProgress,
+    setWsSendMessage
+  } = useAppStore();
+
+  const sendMessage = useCallback((type: string, payload: any) => {
+    if (ws.current?.readyState === WebSocket.OPEN) {
+      ws.current.send(JSON.stringify({ type, payload }));
+    } else {
+      console.warn('WebSocket is not connected. Message not sent.');
+    }
+  }, []);
+
+  useEffect(() => {
+    setWsSendMessage(sendMessage);
+  }, [sendMessage, setWsSendMessage]);
+
+  const connect = useCallback(() => {
+    if (ws.current?.readyState === WebSocket.OPEN) return;
+
+    ws.current = new WebSocket(WS_URL);
+
+    ws.current.onopen = () => {
+      console.log('WebSocket connected');
+      setAgentStatus('idle');
+      if (reconnectTimeout.current) clearTimeout(reconnectTimeout.current);
+    };
+
+    ws.current.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        console.log('WS Message received:', data);
+        
+        const { type, payload } = data;
+
+        switch (type) {
+          case 'task:start':
+            setAgentStatus('working');
+            const newTask: Task = {
+              id: payload.taskId,
+              command: payload.command,
+              plan: { task: payload.command, steps: [] },
+              status: 'planning',
+              stepsTotal: 0,
+              stepsCompleted: 0,
+              startedAt: new Date()
+            };
+            addTask(newTask);
+            setActiveTask(newTask.id);
+            break;
+
+          case 'task:plan':
+            updateTask(payload.taskId, {
+              status: 'running',
+              plan: {
+                task: payload.command || '',
+                steps: payload.steps.map((s: any) => ({
+                  step: s.step,
+                  tool: s.tool || '',
+                  args: s.args || {},
+                  description: s.description,
+                  status: 'pending'
+                }))
+              }
+            });
+            break;
+
+          case 'task:step:start':
+            {
+              const state = useAppStore.getState();
+              const task = state.tasks.find(t => t.id === payload.taskId);
+              if (task && task.plan) {
+                const newSteps = [...task.plan.steps];
+                const stepIdx = payload.stepIndex - 1;
+                if (newSteps[stepIdx]) {
+                  newSteps[stepIdx] = { ...newSteps[stepIdx], status: 'running' };
+                  updateTask(payload.taskId, { plan: { ...task.plan, steps: newSteps } });
+                  setProgress(payload.stepIndex, newSteps.length, newSteps[stepIdx].description);
+                }
+              }
+            }
+            break;
+
+          case 'task:step:done':
+            {
+              const state = useAppStore.getState();
+              const task = state.tasks.find(t => t.id === payload.taskId);
+              if (task && task.plan) {
+                const newSteps = [...task.plan.steps];
+                const stepIdx = payload.stepIndex - 1;
+                if (newSteps[stepIdx]) {
+                  newSteps[stepIdx] = { 
+                    ...newSteps[stepIdx], 
+                    status: payload.verified ? 'completed' : 'failed'
+                  };
+                  updateTask(payload.taskId, { plan: { ...task.plan, steps: newSteps } });
+                }
+              }
+            }
+            break;
+
+          case 'task:complete':
+            setAgentStatus('idle');
+            const assistantMsg: ChatMessage = {
+              id: data.id,
+              role: 'assistant',
+              content: payload.summary,
+              timestamp: new Date()
+            };
+            addMessage(assistantMsg);
+            
+            updateTask(payload.taskId, { status: 'completed' });
+            setProgress(0, 0, '');
+            break;
+            
+          case 'status':
+            if (payload.state) setAgentStatus(payload.state as any);
+            break;
+        }
+      } catch (err) {
+        console.error('Failed to parse WebSocket message:', err);
+      }
+    };
+
+    ws.current.onclose = () => {
+      console.log('WebSocket disconnected. Reconnecting in 3s...');
+      setAgentStatus('offline');
+      reconnectTimeout.current = setTimeout(connect, 3000);
+    };
+
+    ws.current.onerror = (err) => {
+      console.error('WebSocket error:', err);
+      ws.current?.close();
+    };
+  }, [addMessage, setAgentStatus, addTask, updateTask, setActiveTask, setProgress]);
+
+  useEffect(() => {
+    connect();
+    return () => {
+      if (reconnectTimeout.current) clearTimeout(reconnectTimeout.current);
+      if (ws.current) {
+        ws.current.close();
+        ws.current = null;
+      }
+    };
+  }, [connect]);
+
+  return null;
+}

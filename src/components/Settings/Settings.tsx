@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Settings as SettingsIcon, Eye, EyeOff, Save } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
 import './Settings.css'
@@ -10,7 +10,22 @@ export default function SettingsView() {
   const [localKey, setLocalKey] = useState(apiKey)
   const [saved, setSaved] = useState(false)
 
-  const handleSave = () => {
+  // Load from backend on mount
+  useEffect(() => {
+    if (window.electronAPI) {
+      window.electronAPI.loadSettings().then((res) => {
+        if (res.apiKey) {
+          setApiKey(res.apiKey)
+          setLocalKey(res.apiKey)
+        }
+      }).catch(console.error)
+    }
+  }, [setApiKey])
+
+  const handleSave = async () => {
+    if (window.electronAPI) {
+      await window.electronAPI.saveSettings(localKey)
+    }
     setApiKey(localKey)
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)

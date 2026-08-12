@@ -13,7 +13,7 @@ export default function InputBar() {
     const text = input.trim()
     if (!text || isSending) return
 
-    // Add user message
+    // Add user message locally for immediate UI update
     addMessage({
       id: `msg-${Date.now()}`,
       role: 'user',
@@ -24,16 +24,16 @@ export default function InputBar() {
     setInput('')
     setIsSending(true)
 
-    // Simulate assistant response (will be replaced with WebSocket in Week 2)
-    setTimeout(() => {
-      addMessage({
-        id: `msg-${Date.now()}-reply`,
-        role: 'assistant',
-        content: `Got it! I'll work on: **"${text}"**\n\nConnecting to the AI backend... *(WebSocket integration coming in Week 2)*`,
-        timestamp: new Date()
-      })
-      setIsSending(false)
-    }, 800)
+    // Send task command over WebSocket
+    const wsSendMessage = useAppStore.getState().wsSendMessage
+    if (wsSendMessage) {
+      wsSendMessage('task:start', { command: text })
+    } else {
+      console.error("WebSocket is not connected")
+    }
+
+    // Temporary unlock, backend handles actual execution state.
+    setTimeout(() => setIsSending(false), 500)
 
     // Reset textarea height
     if (inputRef.current) {

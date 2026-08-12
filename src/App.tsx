@@ -1,4 +1,5 @@
 import { useAppStore } from './stores/appStore'
+import { useWebSocket } from './hooks/useWebSocket'
 import Sidebar from './components/Sidebar/Sidebar'
 import ChatView from './components/Chat/ChatView'
 import LiveView from './components/LiveView/LiveView'
@@ -8,6 +9,9 @@ import SettingsView from './components/Settings/Settings'
 
 function App() {
   const activeView = useAppStore((s) => s.activeView)
+  
+  // Initialize WebSocket connection
+  useWebSocket()
 
   return (
     <>

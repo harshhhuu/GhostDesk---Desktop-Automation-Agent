@@ -35,6 +35,10 @@ interface AppState {
   // Settings
   apiKey: string
   setApiKey: (key: string) => void
+
+  // WebSocket
+  wsSendMessage: ((type: string, payload: any) => void) | null
+  setWsSendMessage: (fn: (type: string, payload: any) => void) => void
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -95,5 +99,9 @@ export const useAppStore = create<AppState>((set) => ({
 
   // Settings
   apiKey: '',
-  setApiKey: (key) => set({ apiKey: key })
+  setApiKey: (key) => set({ apiKey: key }),
+
+  // WebSocket
+  wsSendMessage: null,
+  setWsSendMessage: (fn) => set({ wsSendMessage: fn })
 }))

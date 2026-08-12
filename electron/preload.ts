@@ -18,5 +18,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onStatusUpdate: (callback: (status: string) => void) => {
     ipcRenderer.on('status:update', (_event, status) => callback(status))
     return () => ipcRenderer.removeAllListeners('status:update')
-  }
+  },
+
+  // Settings operations
+  saveSettings: (apiKey: string) => ipcRenderer.invoke('settings:save', apiKey),
+  loadSettings: () => ipcRenderer.invoke('settings:load')
 })
+
