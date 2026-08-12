@@ -1,0 +1,11 @@
+node_modules/
+out/
+dist/
+.env
+*.exe
+*.msi
+backend/__pycache__/
+backend/.venv/
+*.pyc
+ghostdesk.db
+screenshots/
