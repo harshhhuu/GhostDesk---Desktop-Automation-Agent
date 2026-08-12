@@ -128,6 +128,11 @@
   background: var(--status-error);
 }
 
+.status-dot.status-offline {
+  background: var(--text-tertiary);
+  opacity: 0.5;
+}
+
 .status-label {
   font-size: 13px;
   font-weight: 500;

@@ -9,6 +9,11 @@ export default function SettingsView() {
   const [showKey, setShowKey] = useState(false)
   const [localKey, setLocalKey] = useState(apiKey)
   const [saved, setSaved] = useState(false)
+  const [model, setModel] = useState('gemini-2.0-flash')
+  const [fallback, setFallback] = useState('ollama')
+  const [confirmDelete, setConfirmDelete] = useState(true)
+  const [noAutoPassword, setNoAutoPassword] = useState(true)
+  const [askBeforeEmail, setAskBeforeEmail] = useState(true)
 
   // Load from backend on mount
   useEffect(() => {
@@ -71,7 +76,11 @@ export default function SettingsView() {
 
             <div className="settings-field">
               <label className="settings-label">Model</label>
-              <select className="settings-select">
+              <select
+                className="settings-select"
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+              >
                 <option value="gemini-2.0-flash">Gemini 2.0 Flash (Recommended)</option>
                 <option value="gemini-1.5-pro">Gemini 1.5 Pro (Complex Tasks)</option>
               </select>
@@ -79,7 +88,11 @@ export default function SettingsView() {
 
             <div className="settings-field">
               <label className="settings-label">Fallback</label>
-              <select className="settings-select">
+              <select
+                className="settings-select"
+                value={fallback}
+                onChange={(e) => setFallback(e.target.value)}
+              >
                 <option value="ollama">Ollama (Local — Offline)</option>
                 <option value="none">None</option>
               </select>
@@ -92,15 +105,27 @@ export default function SettingsView() {
           <h3 className="settings-section-title">🛡️ Safety</h3>
           <div className="settings-card">
             <label className="settings-checkbox">
-              <input type="checkbox" defaultChecked />
+              <input
+                type="checkbox"
+                checked={confirmDelete}
+                onChange={(e) => setConfirmDelete(e.target.checked)}
+              />
               <span>Confirm before deleting files</span>
             </label>
             <label className="settings-checkbox">
-              <input type="checkbox" defaultChecked />
+              <input
+                type="checkbox"
+                checked={noAutoPassword}
+                onChange={(e) => setNoAutoPassword(e.target.checked)}
+              />
               <span>Never enter passwords automatically</span>
             </label>
             <label className="settings-checkbox">
-              <input type="checkbox" defaultChecked />
+              <input
+                type="checkbox"
+                checked={askBeforeEmail}
+                onChange={(e) => setAskBeforeEmail(e.target.checked)}
+              />
               <span>Ask before sending emails</span>
             </label>
           </div>
