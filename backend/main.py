@@ -1,11 +1,18 @@
 import asyncio
 import json
 import uuid
+import sys
+import os
+from datetime import datetime
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List, Dict, Any
+
+# Ensure the parent directory is on sys.path so imports resolve
+# regardless of how the script is invoked (e.g. `python backend/main.py`)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend.config import WS_HOST, WS_PORT
 from backend.db.database import (
@@ -81,7 +88,7 @@ def create_envelope(msg_type: str, payload: Any) -> Dict[str, Any]:
     return {
         "type": msg_type,
         "id": str(uuid.uuid4()),
-        "timestamp": uuid.uuid4().time, # using standard serialization string or iso
+        "timestamp": datetime.now().isoformat(),
         "payload": payload
     }
 
@@ -195,4 +202,4 @@ def on_startup():
     init_db()
 
 if __name__ == "__main__":
-    uvicorn.run("backend.main:app", host=WS_HOST, port=WS_PORT, reload=True)
+    uvicorn.run("backend.main:app", host=WS_HOST, port=WS_PORT, reload=False)

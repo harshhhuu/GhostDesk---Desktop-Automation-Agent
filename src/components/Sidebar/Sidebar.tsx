@@ -75,6 +75,7 @@ export default function Sidebar() {
             {agentStatus === 'idle' && 'Idle'}
             {agentStatus === 'working' && 'Working'}
             {agentStatus === 'error' && 'Error'}
+            {agentStatus === 'offline' && 'Offline'}
           </span>
         </div>
         {agentStatus === 'working' && totalSteps > 0 && (
