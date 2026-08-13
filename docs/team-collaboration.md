@@ -4,7 +4,7 @@
 
 | Role | Person | Responsibilities |
 |------|--------|-----------------|
-| **Lead** | Harsh (@harshhhuu) | Architecture decisions, code review, merge approvals, Planner + Executor modules |
+| **Member 1** | Harsh (@harshhhuu) | Architecture decisions, code review, merge approvals, Planner + Executor modules |
 | **Member 2** | TBD | Frontend UI (React components, CSS, animations) |
 | **Member 3** | TBD | Python backend (FastAPI, WebSocket, database) |
 | **Member 4** | TBD | Automation modules (Playwright, system automation, screen capture) |
