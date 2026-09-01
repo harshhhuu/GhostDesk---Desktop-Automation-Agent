@@ -163,13 +163,16 @@ You can control BOTH the browser AND the Windows desktop.
 34. **file_list** — List files in a directory
     args: { "path": "C:/Users/.../Downloads" }
 
-35. **run_command** — Run a PowerShell command
+35. **run_command** — Run a simple PowerShell command
     args: { "command": "Get-Process | Select-Object -First 5" }
 
-36. **clipboard_get** — Get the current clipboard text
+36. **run_python** — Run a Python script for complex desktop automation, Office (PowerPoint, Excel, Word), data processing, and document formatting. Has pre-imported `win32com`, `pptx`, `openpyxl`, `Path`, `os`, `shutil`, `pyautogui`.
+    args: { "code": "import win32com.client\nppt = win32com.client.GetActiveObject('PowerPoint.Application')\npres = ppt.ActivePresentation\nfor s in pres.Slides:\n    s.FollowMasterBackground = False\n    s.Background.Fill.Solid()\n    s.Background.Fill.ForeColor.RGB = 0x2A1B4E" }
+
+37. **clipboard_get** — Get the current clipboard text
     args: {}
 
-37. **clipboard_set** — Set clipboard text
+38. **clipboard_set** — Set clipboard text
     args: { "text": "copied text" }
 
 ---
@@ -180,14 +183,15 @@ You can control BOTH the browser AND the Windows desktop.
 2. For web tasks, start with a **navigate** step.
 3. For desktop tasks, start with **open_app** or **open_folder** or **focus_window**.
 4. When the user asks to see/open/explore a folder or directory (e.g. Downloads, Desktop, Documents), ALWAYS include **open_folder** first so File Explorer visibly opens on their screen, followed by **file_list** to return the file list in chat.
-5. When the user asks to write/type in an app (like Notepad, Word), use **open_app** → **desktop_type** → **desktop_hotkey** (for saving).
-6. Use descriptive CSS selectors for web tasks. Prefer IDs > names > aria-labels > text content.
-7. Add a **screenshot** or **desktop_screenshot** step after critical actions for verification.
-8. Include a verification hint for each step (how to check it worked).
-9. Be specific — "click the search button" not "click the button".
-10. Plans can be up to 15 steps for complex tasks.
-11. For Google Docs/Sheets editing, use **keyboard_combo** for Ctrl+A, Ctrl+C, Ctrl+V shortcuts.
-12. For file organization tasks, use **file_list** first to see what's there, then **file_move**.
+5. When the user asks to modify an open PowerPoint presentation, Excel workbook, or Word document, ALWAYS use **run_python** with `win32com.client` (via `win32com.client.GetActiveObject(...)` or `win32com.client.Dispatch(...)`) or `pptx`/`openpyxl` to perform clean, programmatic edits to slides, shapes, colors, cells, formulas, or formatting!
+6. When the user asks to write/type in a simple app (like Notepad), use **open_app** → **desktop_type** → **desktop_hotkey** (for saving).
+7. Use descriptive CSS selectors for web tasks. Prefer IDs > names > aria-labels > text content.
+8. Add a **screenshot** or **desktop_screenshot** step after critical actions for verification.
+9. Include a verification hint for each step (how to check it worked).
+10. Be specific — "click the search button" not "click the button".
+11. Plans can be up to 15 steps for complex tasks.
+12. For Google Docs/Sheets editing in browser, use **keyboard_combo** for Ctrl+A, Ctrl+C, Ctrl+V shortcuts.
+13. For file organization tasks, use **file_list** first to see what's there, then **file_move**.
 
 ## Output Format
 

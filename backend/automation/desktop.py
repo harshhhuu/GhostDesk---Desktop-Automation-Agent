@@ -367,31 +367,113 @@ class DesktopAutomation:
         except Exception as e:
             return f"Command failed: {e}"
 
+    # --- Python Script Execution (for Office COM, PPT, Excel, Word & Data) ---
+
+    async def run_python(self, code: str) -> str:
+        """Execute a Python snippet for advanced automation (PowerPoint COM, Excel, Word, data processing, etc.)."""
+        # Safety check
+        code_lower = code.lower()
+        for blocked in BLOCKED_COMMANDS:
+            if blocked in code_lower:
+                return f"BLOCKED: Code contains dangerous operation '{blocked}'"
+
+        import io
+        import sys
+        import traceback
+
+        old_stdout = sys.stdout
+        old_stderr = sys.stderr
+        redirected_output = io.StringIO()
+        redirected_error = io.StringIO()
+        sys.stdout = redirected_output
+        sys.stderr = redirected_error
+
+        # Pre-imported modules for rich desktop & Office automation
+        import pathlib
+        import os
+        import json
+        import shutil
+        import pyautogui
+
+        local_vars = {
+            "Path": pathlib.Path,
+            "os": os,
+            "json": json,
+            "shutil": shutil,
+            "pyautogui": pyautogui,
+        }
+
+        try:
+            import win32com.client
+            local_vars["win32com"] = win32com
+        except Exception:
+            pass
+
+        try:
+            import pptx
+            local_vars["pptx"] = pptx
+        except Exception:
+            pass
+
+        try:
+            import openpyxl
+            local_vars["openpyxl"] = openpyxl
+        except Exception:
+            pass
+
+        try:
+            # Run code asynchronously in executor thread so it doesn't block FastAPI
+            def _exec():
+                exec(code, globals(), local_vars)
+
+            await asyncio.to_thread(_exec)
+
+            output = redirected_output.getvalue().strip()
+            error = redirected_error.getvalue().strip()
+            res = output
+            if error:
+                res += f"\nSTDERR: {error}"
+            return res if res else "Python script executed successfully."
+        except Exception as e:
+            return f"Python execution error: {traceback.format_exc()}"
+        finally:
+            sys.stdout = old_stdout
+            sys.stderr = old_stderr
+
     # --- Clipboard ---
 
     async def get_clipboard(self) -> str:
         """Get the current clipboard text content."""
         try:
-            import win32clipboard
-            win32clipboard.OpenClipboard()
+            import pyperclip
+            return pyperclip.paste()
+        except Exception:
             try:
-                data = win32clipboard.GetClipboardData()
-                return str(data)
-            finally:
-                win32clipboard.CloseClipboard()
-        except Exception as e:
-            return f"Failed to read clipboard: {e}"
+                import win32clipboard
+                win32clipboard.OpenClipboard()
+                try:
+                    data = win32clipboard.GetClipboardData()
+                    return str(data)
+                finally:
+                    win32clipboard.CloseClipboard()
+            except Exception as e:
+                return f"Failed to read clipboard: {e}"
 
     async def set_clipboard(self, text: str) -> str:
         """Set the clipboard text content."""
         try:
-            import win32clipboard
-            win32clipboard.OpenClipboard()
-            try:
-                win32clipboard.EmptyClipboard()
-                win32clipboard.SetClipboardText(text)
-            finally:
-                win32clipboard.CloseClipboard()
+            import pyperclip
+            pyperclip.copy(text)
             return f"Clipboard set ({len(text)} chars)"
-        except Exception as e:
-            return f"Failed to set clipboard: {e}"
+        except Exception:
+            try:
+                import win32clipboard
+                win32clipboard.OpenClipboard()
+                try:
+                    win32clipboard.EmptyClipboard()
+                    win32clipboard.SetClipboardText(text)
+                finally:
+                    win32clipboard.CloseClipboard()
+                return f"Clipboard set ({len(text)} chars)"
+            except Exception as e:
+                return f"Failed to set clipboard: {e}"

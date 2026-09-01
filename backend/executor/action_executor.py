@@ -165,7 +165,7 @@ class ActionExecutor:
             "desktop_screenshot": self._tool_desktop_screenshot,
         }
 
-        # File tools
+        # File & System tools
         FILE_TOOLS = {
             "file_create": self._tool_file_create,
             "file_read": self._tool_file_read,
@@ -173,6 +173,7 @@ class ActionExecutor:
             "file_delete": self._tool_file_delete,
             "file_list": self._tool_file_list,
             "run_command": self._tool_run_command,
+            "run_python": self._tool_run_python,
             "clipboard_get": self._tool_clipboard_get,
             "clipboard_set": self._tool_clipboard_set,
         }
@@ -349,6 +350,10 @@ class ActionExecutor:
     async def _tool_run_command(self, args: Dict[str, Any]) -> str:
         command = args.get("command", "")
         return await self._get_desktop().run_shell(command)
+
+    async def _tool_run_python(self, args: Dict[str, Any]) -> str:
+        code = args.get("code", "")
+        return await self._get_desktop().run_python(code)
 
     async def _tool_clipboard_get(self, _args: Dict[str, Any]) -> str:
         return await self._get_desktop().get_clipboard()
