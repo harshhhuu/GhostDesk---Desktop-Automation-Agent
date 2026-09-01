@@ -25,6 +25,16 @@ from backend.db.database import (
     update_task_status
 )
 
+# Global active browser instance so browser persists across tasks
+_active_browser = None
+
+def get_active_browser():
+    global _active_browser
+    if _active_browser is None:
+        from backend.automation.browser import BrowserAutomation
+        _active_browser = BrowserAutomation()
+    return _active_browser
+
 app = FastAPI(title="GhostDesk AI Backend")
 
 # Enable CORS for frontend development server
@@ -121,7 +131,7 @@ async def run_task(command: str, websocket: WebSocket):
 
         # 3. Plan + Launch browser IN PARALLEL (speed rule #5)
         log_action(task_id, "info", f"Planning task: '{command}'")
-        browser = BrowserAutomation()
+        browser = get_active_browser()
 
         plan_task = asyncio.create_task(planner.plan(command))
         browser_task = asyncio.create_task(browser.launch())
@@ -155,10 +165,9 @@ async def run_task(command: str, websocket: WebSocket):
         )
         summary = await executor.execute(plan)
 
-        # 6. Clean up browser
-        await browser.close()
+        # Keep browser open after task completes so the user can see & inspect the final page!
 
-        # 7. Complete task
+        # 6. Complete task
         update_task_status(task_id, "completed", result=summary)
         reply_content = f"I've completed your task: **\"{command}\"**!\n\n{summary}"
         save_message(str(uuid.uuid4()), "assistant", reply_content, task_id)
@@ -225,6 +234,12 @@ async def websocket_endpoint(websocket: WebSocket):
 def on_startup():
     # Setup database folder and schema tables
     init_db()
+
+@app.on_event("shutdown")
+async def on_shutdown():
+    global _active_browser
+    if _active_browser:
+        await _active_browser.close()
 
 if __name__ == "__main__":
     uvicorn.run("backend.main:app", host=WS_HOST, port=WS_PORT, reload=False)

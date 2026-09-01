@@ -27,8 +27,15 @@ class BrowserAutomation:
             raise RuntimeError("Browser not launched. Call launch() first.")
         return self._page
 
+    @property
+    def is_launched(self) -> bool:
+        return self._page is not None and not self._page.is_closed()
+
     async def launch(self, headless: Optional[bool] = None) -> None:
-        """Launch Chromium browser (headed or headless)."""
+        """Launch Chromium browser (headed or headless). Reuses if already open."""
+        if self.is_launched:
+            return
+
         from backend.db.database import get_setting
         if headless is None:
             # Default to False (visible browser) so you can see it working!
