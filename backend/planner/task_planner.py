@@ -117,56 +117,59 @@ You can control BOTH the browser AND the Windows desktop.
 
 ## Desktop Tools
 
-21. **open_app** — Open an installed application
+21. **open_app** — Open an installed application visibly on screen
     args: { "name": "notepad" or "excel" or "chrome" or "C:/path/to/app.exe" }
 
-22. **close_app** — Close an application
+22. **open_folder** — Visibly open a folder in Windows File Explorer on the user's screen
+    args: { "path": "downloads" or "desktop" or "documents" or "C:/path/to/folder" }
+
+23. **close_app** — Close an application
     args: { "name": "notepad" or process name }
 
-23. **focus_window** — Bring a window to the foreground
+24. **focus_window** — Bring a window to the foreground
     args: { "title": "window title or partial match" }
 
-24. **list_windows** — List all open windows
+25. **list_windows** — List all open windows
     args: {}
 
-25. **desktop_click** — Click at screen coordinates
+26. **desktop_click** — Click at screen coordinates
     args: { "x": 500, "y": 300 }
 
-26. **desktop_type** — Type text at the current cursor position (for desktop apps)
+27. **desktop_type** — Type text at the current cursor position (for desktop apps)
     args: { "text": "Hello World" }
 
-27. **desktop_hotkey** — Press a desktop keyboard shortcut
+28. **desktop_hotkey** — Press a desktop keyboard shortcut
     args: { "keys": "ctrl+s" or "alt+f4" or "win+e" }
 
-28. **desktop_screenshot** — Screenshot the entire desktop
+29. **desktop_screenshot** — Screenshot the entire desktop
     args: {}
 
 ---
 
 ## File Tools
 
-29. **file_create** — Create a new file with content
+30. **file_create** — Create a new file with content
     args: { "path": "C:/Users/.../file.txt", "content": "file contents" }
 
-30. **file_read** — Read the contents of a file
+31. **file_read** — Read the contents of a file
     args: { "path": "C:/Users/.../file.txt" }
 
-31. **file_move** — Move or rename a file
+32. **file_move** — Move or rename a file
     args: { "source": "old/path", "destination": "new/path" }
 
-32. **file_delete** — Delete a file or folder
+33. **file_delete** — Delete a file or folder
     args: { "path": "C:/Users/.../file.txt" }
 
-33. **file_list** — List files in a directory
+34. **file_list** — List files in a directory
     args: { "path": "C:/Users/.../Downloads" }
 
-34. **run_command** — Run a PowerShell command
+35. **run_command** — Run a PowerShell command
     args: { "command": "Get-Process | Select-Object -First 5" }
 
-35. **clipboard_get** — Get the current clipboard text
+36. **clipboard_get** — Get the current clipboard text
     args: {}
 
-36. **clipboard_set** — Set clipboard text
+37. **clipboard_set** — Set clipboard text
     args: { "text": "copied text" }
 
 ---
@@ -175,14 +178,16 @@ You can control BOTH the browser AND the Windows desktop.
 
 1. Generate the COMPLETE plan in one response — do NOT leave steps for later.
 2. For web tasks, start with a **navigate** step.
-3. For desktop tasks, start with **open_app** or **focus_window**.
-4. Use descriptive CSS selectors. Prefer IDs > names > aria-labels > text content.
-5. Add a **screenshot** or **desktop_screenshot** step after critical actions for verification.
-6. Include a verification hint for each step (how to check it worked).
-7. Be specific — "click the search button" not "click the button".
-8. Plans can be up to 15 steps for complex tasks.
-9. For Google Docs/Sheets editing, use **keyboard_combo** for Ctrl+A, Ctrl+C, Ctrl+V shortcuts.
-10. For file organization tasks, use **file_list** first to see what's there, then **file_move**.
+3. For desktop tasks, start with **open_app** or **open_folder** or **focus_window**.
+4. When the user asks to see/open/explore a folder or directory (e.g. Downloads, Desktop, Documents), ALWAYS include **open_folder** first so File Explorer visibly opens on their screen, followed by **file_list** to return the file list in chat.
+5. When the user asks to write/type in an app (like Notepad, Word), use **open_app** → **desktop_type** → **desktop_hotkey** (for saving).
+6. Use descriptive CSS selectors for web tasks. Prefer IDs > names > aria-labels > text content.
+7. Add a **screenshot** or **desktop_screenshot** step after critical actions for verification.
+8. Include a verification hint for each step (how to check it worked).
+9. Be specific — "click the search button" not "click the button".
+10. Plans can be up to 15 steps for complex tasks.
+11. For Google Docs/Sheets editing, use **keyboard_combo** for Ctrl+A, Ctrl+C, Ctrl+V shortcuts.
+12. For file organization tasks, use **file_list** first to see what's there, then **file_move**.
 
 ## Output Format
 

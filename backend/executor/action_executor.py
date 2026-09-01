@@ -155,6 +155,7 @@ class ActionExecutor:
         # Desktop tools
         DESKTOP_TOOLS = {
             "open_app": self._tool_open_app,
+            "open_folder": self._tool_open_folder,
             "close_app": self._tool_close_app,
             "focus_window": self._tool_focus_window,
             "list_windows": self._tool_list_windows,
@@ -288,6 +289,10 @@ class ActionExecutor:
     async def _tool_open_app(self, args: Dict[str, Any]) -> str:
         name = args.get("name", "")
         return await self._get_desktop().open_application(name)
+
+    async def _tool_open_folder(self, args: Dict[str, Any]) -> str:
+        path = args.get("path", "downloads")
+        return await self._get_desktop().open_folder(path)
 
     async def _tool_close_app(self, args: Dict[str, Any]) -> str:
         name = args.get("name", "")

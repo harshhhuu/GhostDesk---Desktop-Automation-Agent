@@ -63,29 +63,57 @@ class DesktopAutomation:
         except Exception:
             pass
 
-    # --- Application Control ---
+    # --- Application & Folder Control ---
 
     async def open_application(self, name_or_path: str) -> str:
-        """Launch an application by name or full path."""
+        """Launch an application visibly in the foreground."""
         app_name = name_or_path.lower().strip()
 
         # Check the registry
         executable = APP_REGISTRY.get(app_name, name_or_path)
 
         try:
-            # Special case: ms-settings: URI scheme
-            if executable.startswith("ms-"):
-                subprocess.Popen(["start", executable], shell=True)
-            else:
-                subprocess.Popen([executable], shell=True)
+            # Use os.startfile for native Windows shell execution (brings window to foreground)
+            os.startfile(executable)
+            await asyncio.sleep(1.0)  # Wait for app window to appear
             return f"Opened application: {name_or_path}"
-        except FileNotFoundError:
-            # Try with 'start' command as fallback
+        except Exception:
             try:
-                subprocess.Popen(f'start "" "{name_or_path}"', shell=True)
-                return f"Opened: {name_or_path}"
+                # Fallback to subprocess
+                subprocess.Popen(f'start "" "{executable}"', shell=True)
+                await asyncio.sleep(1.0)
+                return f"Opened application: {name_or_path}"
             except Exception as e:
                 return f"Failed to open {name_or_path}: {e}"
+
+    async def open_folder(self, path: str = "downloads") -> str:
+        """Visibly open a folder in Windows File Explorer on the user's screen."""
+        path_str = path.strip().lower()
+        if path_str in ("downloads", "~/downloads", "download", "my downloads", "downloads folder"):
+            target_path = Path.home() / "Downloads"
+        elif path_str in ("desktop", "~/desktop", "desktop folder"):
+            target_path = Path.home() / "Desktop"
+        elif path_str in ("documents", "~/documents", "documents folder"):
+            target_path = Path.home() / "Documents"
+        elif path_str in ("pictures", "~/pictures", "photos"):
+            target_path = Path.home() / "Pictures"
+        else:
+            target_path = Path(path).expanduser()
+
+        if not target_path.exists():
+            return f"Folder not found: {path}"
+
+        try:
+            os.startfile(str(target_path))
+            await asyncio.sleep(1.0)  # Let File Explorer open and appear on screen
+            return f"Opened folder in File Explorer: {target_path}"
+        except Exception as e:
+            try:
+                subprocess.Popen(["explorer.exe", str(target_path)])
+                await asyncio.sleep(1.0)
+                return f"Opened folder in File Explorer: {target_path}"
+            except Exception as e2:
+                return f"Failed to open folder: {e2}"
 
     async def close_application(self, name: str) -> str:
         """Close an application by process name or window title."""
