@@ -115,10 +115,14 @@ class ActionExecutor:
         summary = f"### Execution Summary ({completed}/{total_steps} steps completed)\n\n"
         summary += "\n".join(results)
 
-        # If we extracted text during execution, append snippet
+        # If any step produced data output (file list, read, command output, etc.), append it cleanly
+        DATA_PRODUCING_TOOLS = {
+            "file_list", "file_read", "run_command", "list_windows",
+            "clipboard_get", "extract_text"
+        }
         for step in plan.steps:
-            if step.tool == "extract_text" and hasattr(step, "last_result") and step.last_result:
-                summary += f"\n\n**Extracted Data Preview:**\n```\n{step.last_result[:600]}...\n```"
+            if step.tool in DATA_PRODUCING_TOOLS and hasattr(step, "last_result") and step.last_result:
+                summary += f"\n\n**Output from Step {step.step} ({step.description}):**\n```\n{step.last_result[:1500]}\n```"
 
         return summary
 

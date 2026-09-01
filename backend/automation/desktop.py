@@ -168,8 +168,19 @@ class DesktopAutomation:
     async def type_text(self, text: str) -> str:
         """Type text at the current cursor position."""
         import pyautogui
-        pyautogui.typewrite(text, interval=0.02) if text.isascii() else pyautogui.write(text)
-        return f"Typed: '{text[:50]}{'...' if len(text) > 50 else ''}'"
+        import pyperclip
+        try:
+            # Use clipboard paste for multi-line or long text (much faster & avoids dropped characters)
+            if "\n" in text or len(text) > 15:
+                pyperclip.copy(text)
+                await asyncio.sleep(0.05)
+                pyautogui.hotkey("ctrl", "v")
+                await asyncio.sleep(0.05)
+            else:
+                pyautogui.typewrite(text, interval=0.02) if text.isascii() else pyautogui.write(text)
+            return f"Typed text: '{text[:50]}{'...' if len(text) > 50 else ''}'"
+        except Exception as e:
+            return f"Failed to type: {e}"
 
     async def hotkey(self, keys: str) -> str:
         """Press a keyboard hotkey combination (e.g., 'ctrl+s', 'alt+f4', 'win+e')."""
@@ -180,17 +191,26 @@ class DesktopAutomation:
 
     async def take_screenshot(self) -> str:
         """Take a screenshot of the full desktop and return as base64."""
-        import mss
-        with mss.mss() as sct:
-            monitor = sct.monitors[0]  # Full virtual screen
-            img = sct.grab(monitor)
-            # Convert to PNG bytes
-            from PIL import Image
-            import io
-            pil_img = Image.frombytes("RGB", img.size, img.bgra, "raw", "BGRX")
+        import io
+        from PIL import ImageGrab
+        try:
+            pil_img = ImageGrab.grab(all_screens=True)
             buf = io.BytesIO()
             pil_img.save(buf, format="PNG")
             return base64.b64encode(buf.getvalue()).decode("utf-8")
+        except Exception:
+            try:
+                import mss
+                with mss.mss() as sct:
+                    monitor = sct.monitors[0]
+                    img = sct.grab(monitor)
+                    from PIL import Image
+                    pil_img = Image.frombytes("RGB", img.size, img.bgra, "raw", "BGRX")
+                    buf = io.BytesIO()
+                    pil_img.save(buf, format="PNG")
+                    return base64.b64encode(buf.getvalue()).decode("utf-8")
+            except Exception as e2:
+                return f"Failed to take screenshot: {e2}"
 
     # --- File Operations ---
 
@@ -256,7 +276,16 @@ class DesktopAutomation:
     async def list_directory(self, path: str = ".") -> str:
         """List files and folders in a directory."""
         try:
-            dir_path = Path(path).expanduser()
+            path_str = path.strip().lower()
+            if path_str in ("downloads", "~/downloads", "download", "my downloads", "downloads folder"):
+                dir_path = Path.home() / "Downloads"
+            elif path_str in ("desktop", "~/desktop", "desktop folder"):
+                dir_path = Path.home() / "Desktop"
+            elif path_str in ("documents", "~/documents", "documents folder"):
+                dir_path = Path.home() / "Documents"
+            else:
+                dir_path = Path(path).expanduser()
+
             if not dir_path.exists():
                 return f"Directory not found: {path}"
 
