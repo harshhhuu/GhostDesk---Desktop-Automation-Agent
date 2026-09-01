@@ -10,6 +10,7 @@ import base64
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 
@@ -443,79 +444,106 @@ class DesktopAutomation:
             if blocked in code_lower:
                 return f"BLOCKED: Code contains dangerous operation '{blocked}'"
 
-        import io
-        import sys
+        import tempfile
         import traceback
 
-        old_stdout = sys.stdout
-        old_stderr = sys.stderr
-        redirected_output = io.StringIO()
-        redirected_error = io.StringIO()
-        sys.stdout = redirected_output
-        sys.stderr = redirected_error
+        # Build a self-contained script with pre-imported modules
+        prologue = f"""
+import os, sys, json, shutil, pathlib
+from pathlib import Path
 
-        # Pre-imported modules for rich desktop & Office automation
-        import pathlib
-        import os
-        import json
-        import shutil
-        import pyautogui
+# Pre-computed system paths (OneDrive-aware)
+DESKTOP_DIR = Path(r"{get_system_path('desktop')}")
+DOCUMENTS_DIR = Path(r"{get_system_path('documents')}")
+DOWNLOADS_DIR = Path(r"{get_system_path('downloads')}")
 
-        local_vars = {
-            "Path": pathlib.Path,
-            "os": os,
-            "json": json,
-            "shutil": shutil,
-            "pyautogui": pyautogui,
-            "get_system_path": get_system_path,
-            "DESKTOP_DIR": get_system_path("desktop"),
-            "DOCUMENTS_DIR": get_system_path("documents"),
-            "DOWNLOADS_DIR": get_system_path("downloads"),
-        }
+try:
+    import pyautogui
+except ImportError:
+    pass
+
+try:
+    import win32com.client
+except ImportError:
+    pass
+
+try:
+    import pptx
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor
+    from pptx.util import Inches, Pt, Emu
+    from pptx.enum.text import PP_ALIGN
+except ImportError:
+    pass
+
+try:
+    import openpyxl
+except ImportError:
+    pass
+
+try:
+    import docx
+    from docx import Document
+except ImportError:
+    pass
+
+def get_system_path(name="desktop"):
+    name_lower = name.lower().strip()
+    home = Path.home()
+    mapping = {{
+        "desktop": [home / "OneDrive" / "Desktop", home / "Desktop"],
+        "document": [home / "OneDrive" / "Documents", home / "Documents"],
+        "download": [home / "Downloads", home / "OneDrive" / "Downloads"],
+        "picture": [home / "OneDrive" / "Pictures", home / "Pictures"],
+    }}
+    for key, paths in mapping.items():
+        if key in name_lower:
+            for p in paths:
+                if p.exists():
+                    return p
+            return paths[0]
+    return home
+
+"""
+
+        full_code = prologue + code
 
         try:
-            import win32com.client
-            local_vars["win32com"] = win32com
-        except Exception:
-            pass
+            # Write to a temp script file
+            with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False, encoding='utf-8') as f:
+                f.write(full_code)
+                script_path = f.name
 
-        try:
-            import pptx
-            local_vars["pptx"] = pptx
-        except Exception:
-            pass
+            # Run in subprocess to avoid hijacking main process stdout
+            result = await asyncio.to_thread(
+                subprocess.run,
+                [sys.executable, script_path],
+                capture_output=True, text=True, timeout=60,
+                cwd=os.path.expanduser("~"),
+            )
 
-        try:
-            import openpyxl
-            local_vars["openpyxl"] = openpyxl
-        except Exception:
-            pass
+            # Clean up temp file
+            try:
+                os.unlink(script_path)
+            except Exception:
+                pass
 
-        try:
-            import docx
-            local_vars["docx"] = docx
-            local_vars["Document"] = docx.Document
-        except Exception:
-            pass
+            output = result.stdout.strip()
+            if result.stderr:
+                # Filter out common non-error warnings
+                stderr_lines = [l for l in result.stderr.strip().split('\n')
+                               if not l.startswith('WARNING:') and 'UserWarning' not in l]
+                if stderr_lines:
+                    output += f"\nSTDERR: {chr(10).join(stderr_lines)}"
 
-        try:
-            # Run code asynchronously in executor thread so it doesn't block FastAPI
-            def _exec():
-                exec(code, globals(), local_vars)
+            if result.returncode != 0 and not output:
+                return f"Python execution error (exit code {result.returncode}):\n{result.stderr.strip()}"
 
-            await asyncio.to_thread(_exec)
-
-            output = redirected_output.getvalue().strip()
-            error = redirected_error.getvalue().strip()
-            res = output
-            if error:
-                res += f"\nSTDERR: {error}"
-            return res if res else "Python script executed successfully."
+            return output if output else "Python script executed successfully."
+        except subprocess.TimeoutExpired:
+            return "Python script timed out (60s limit)"
         except Exception as e:
             return f"Python execution error: {traceback.format_exc()}"
-        finally:
-            sys.stdout = old_stdout
-            sys.stderr = old_stderr
 
     # --- Clipboard ---
 

@@ -15,7 +15,9 @@ export function useWebSocket() {
     updateTask,
     setActiveTask,
     setProgress,
-    setWsSendMessage
+    setWsSendMessage,
+    setTaskRunning,
+    setLatestScreenshot
   } = useAppStore();
 
   const sendMessage = useCallback((type: string, payload: any) => {
@@ -51,6 +53,7 @@ export function useWebSocket() {
         switch (type) {
           case 'task:start':
             setAgentStatus('working');
+            setTaskRunning(true);
             const newTask: Task = {
               id: payload.taskId,
               command: payload.command,
@@ -106,16 +109,21 @@ export function useWebSocket() {
                 if (newSteps[stepIdx]) {
                   newSteps[stepIdx] = { 
                     ...newSteps[stepIdx], 
-                    status: payload.verified ? 'completed' : 'failed'
+                    status: payload.status === 'completed' ? 'completed' : 'failed'
                   };
                   updateTask(payload.taskId, { plan: { ...task.plan, steps: newSteps } });
                 }
+              }
+              // Update LiveView screenshot
+              if (payload.screenshot) {
+                setLatestScreenshot(payload.screenshot);
               }
             }
             break;
 
           case 'task:complete':
             setAgentStatus('idle');
+            setTaskRunning(false);
             const assistantMsg: ChatMessage = {
               id: data.id,
               role: 'assistant',
@@ -147,7 +155,7 @@ export function useWebSocket() {
       console.error('WebSocket error:', err);
       ws.current?.close();
     };
-  }, [addMessage, setAgentStatus, addTask, updateTask, setActiveTask, setProgress]);
+  }, [addMessage, setAgentStatus, addTask, updateTask, setActiveTask, setProgress, setTaskRunning, setLatestScreenshot]);
 
   useEffect(() => {
     connect();

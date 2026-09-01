@@ -17,14 +17,26 @@ export default function SettingsView() {
 
   // Load from backend on mount
   useEffect(() => {
-    if (window.electronAPI) {
-      window.electronAPI.loadSettings().then((res) => {
-        if (res.apiKey) {
-          setApiKey(res.apiKey)
-          setLocalKey(res.apiKey)
+    const loadAllSettings = async () => {
+      try {
+        const res = await fetch('http://127.0.0.1:8765/api/settings/all')
+        const data = await res.json()
+        if (data.apiKey) { setApiKey(data.apiKey); setLocalKey(data.apiKey) }
+        if (data.model) setModel(data.model)
+        if (data.confirm_delete !== undefined) setConfirmDelete(data.confirm_delete === 'true')
+        if (data.no_auto_password !== undefined) setNoAutoPassword(data.no_auto_password === 'true')
+        if (data.ask_before_email !== undefined) setAskBeforeEmail(data.ask_before_email === 'true')
+      } catch {
+        // Fallback to IPC
+        if (window.electronAPI) {
+          try {
+            const res = await window.electronAPI.loadSettings()
+            if (res.apiKey) { setApiKey(res.apiKey); setLocalKey(res.apiKey) }
+          } catch (err) { console.error(err) }
         }
-      }).catch(console.error)
+      }
     }
+    loadAllSettings()
   }, [setApiKey])
 
   const wsSendMessage = useAppStore((s) => s.wsSendMessage)
@@ -42,18 +54,30 @@ export default function SettingsView() {
       }
     }
 
-    // Fallback: send via WebSocket
+    // Fallback: send via WebSocket (includes all settings)
     if (!savedViaIPC && wsSendMessage) {
-      wsSendMessage('settings:update', { apiKey: localKey })
+      wsSendMessage('settings:update', {
+        apiKey: localKey,
+        model,
+        confirm_delete: confirmDelete ? 'true' : 'false',
+        no_auto_password: noAutoPassword ? 'true' : 'false',
+        ask_before_email: askBeforeEmail ? 'true' : 'false',
+      })
     }
 
     // Also try direct REST call as last resort
     if (!savedViaIPC) {
       try {
-        await fetch('http://127.0.0.1:8765/api/settings', {
+        await fetch('http://127.0.0.1:8765/api/settings/all', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ apiKey: localKey }),
+          body: JSON.stringify({
+            apiKey: localKey,
+            model,
+            confirm_delete: confirmDelete ? 'true' : 'false',
+            no_auto_password: noAutoPassword ? 'true' : 'false',
+            ask_before_email: askBeforeEmail ? 'true' : 'false',
+          }),
         })
         savedViaIPC = true
       } catch (err) {

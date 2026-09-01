@@ -1,14 +1,19 @@
 import sqlite3
 import os
+import threading
 from datetime import datetime
 from typing import List, Dict, Any, Optional
 from backend.config import DB_PATH, SCHEMA_PATH
 
+# Thread-local storage for connection reuse
+_local = threading.local()
+
 def get_connection():
-    """Returns a sqlite3 connection object with row factory set."""
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+    """Returns a reusable sqlite3 connection for the current thread."""
+    if not hasattr(_local, 'conn') or _local.conn is None:
+        _local.conn = sqlite3.connect(DB_PATH)
+        _local.conn.row_factory = sqlite3.Row
+    return _local.conn
 
 def init_db():
     """Initializes the database using the schema.sql script."""

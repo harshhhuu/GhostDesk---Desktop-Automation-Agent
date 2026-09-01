@@ -61,10 +61,17 @@ export class PythonBridge {
           env: { ...process.env, PYTHONUNBUFFERED: '1' },
           stdio: 'pipe'
         })
-        // Wire outputs again...
+        // Re-wire all event handlers
         this.pythonProcess.stdout?.on('data', (data) => console.log(`[Python Stdout]: ${data.toString().trim()}`))
         this.pythonProcess.stderr?.on('data', (data) => console.error(`[Python Stderr]: ${data.toString().trim()}`))
-        this.pythonProcess.on('close', () => { this.pythonProcess = null })
+        this.pythonProcess.on('close', (code) => {
+          console.log(`Python process exited with code ${code}`)
+          this.pythonProcess = null
+        })
+        this.pythonProcess.on('error', (retryErr) => {
+          console.error(`Failed to start Python process (retry): ${retryErr.message}`)
+          this.pythonProcess = null
+        })
       }
     })
   }

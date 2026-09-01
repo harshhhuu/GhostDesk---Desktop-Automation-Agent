@@ -158,7 +158,7 @@ def get_provider(model_name: Optional[str] = None) -> LLMProvider:
 
     Reads API key from the database. Falls back to Gemini Flash if no model specified.
     """
-    model = model_name or DEFAULT_MODEL
+    model = model_name or get_setting("model", None) or DEFAULT_MODEL
     api_key = get_setting("gemini_api_key", "")
 
     if not api_key:

@@ -15,20 +15,15 @@ from backend.automation.browser import BrowserAutomation
 from backend.planner.task_planner import TaskPlan, PlanStep
 from backend.llm.provider import LLMProvider
 from backend.db.database import log_action, update_task_status
+from backend.utils import create_envelope
 
 
 # Type for the WebSocket send function
 SendFn = Callable[[Dict[str, Any]], Awaitable[None]]
 
 
-def _envelope(msg_type: str, payload: Any) -> Dict[str, Any]:
-    """Create a message envelope for WebSocket."""
-    return {
-        "type": msg_type,
-        "id": str(uuid.uuid4()),
-        "timestamp": datetime.now().isoformat(),
-        "payload": payload,
-    }
+# Alias for backward-compat within this file
+_envelope = create_envelope
 
 
 class ActionExecutor:

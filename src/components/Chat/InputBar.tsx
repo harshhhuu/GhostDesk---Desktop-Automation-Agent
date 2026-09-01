@@ -5,13 +5,13 @@ import './Chat.css'
 
 export default function InputBar() {
   const [input, setInput] = useState('')
-  const [isSending, setIsSending] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const addMessage = useAppStore((s) => s.addMessage)
+  const isTaskRunning = useAppStore((s) => s.isTaskRunning)
 
   const handleSend = useCallback(() => {
     const text = input.trim()
-    if (!text || isSending) return
+    if (!text || isTaskRunning) return
 
     // Add user message locally for immediate UI update
     addMessage({
@@ -22,7 +22,6 @@ export default function InputBar() {
     })
 
     setInput('')
-    setIsSending(true)
 
     // Send task command over WebSocket
     const wsSendMessage = useAppStore.getState().wsSendMessage
@@ -32,14 +31,11 @@ export default function InputBar() {
       console.error("WebSocket is not connected")
     }
 
-    // Temporary unlock, backend handles actual execution state.
-    setTimeout(() => setIsSending(false), 500)
-
     // Reset textarea height
     if (inputRef.current) {
       inputRef.current.style.height = 'auto'
     }
-  }, [input, isSending, addMessage])
+  }, [input, isTaskRunning, addMessage])
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -63,17 +59,17 @@ export default function InputBar() {
         <textarea
           ref={inputRef}
           className="input-bar-input"
-          placeholder="Ask GhostDesk to do something..."
+          placeholder={isTaskRunning ? "Task in progress..." : "Ask GhostDesk to do something..."}
           value={input}
           onChange={handleInput}
           onKeyDown={handleKeyDown}
           rows={1}
-          disabled={isSending}
+          disabled={isTaskRunning}
         />
         <button
           className={`input-bar-send ${input.trim() ? 'active' : ''}`}
           onClick={handleSend}
-          disabled={!input.trim() || isSending}
+          disabled={!input.trim() || isTaskRunning}
           title="Send (Enter)"
         >
           <SendHorizonal size={18} strokeWidth={2} />
@@ -85,3 +81,4 @@ export default function InputBar() {
     </div>
   )
 }
+

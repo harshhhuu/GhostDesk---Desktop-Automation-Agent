@@ -3,6 +3,7 @@ import json
 import uuid
 import sys
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -15,6 +16,7 @@ from typing import List, Dict, Any
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend.config import WS_HOST, WS_PORT
+from backend.utils import create_envelope
 from backend.db.database import (
     init_db,
     set_setting,
@@ -35,7 +37,18 @@ def get_active_browser():
         _active_browser = BrowserAutomation()
     return _active_browser
 
-app = FastAPI(title="GhostDesk AI Backend")
+# --- Lifespan (replaces deprecated on_event) ---
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    init_db()
+    yield
+    # Shutdown
+    global _active_browser
+    if _active_browser:
+        await _active_browser.close()
+
+app = FastAPI(title="GhostDesk AI Backend", lifespan=lifespan)
 
 # Enable CORS for frontend development server
 app.add_middleware(
@@ -50,6 +63,13 @@ app.add_middleware(
 class SettingsPayload(BaseModel):
     apiKey: str
 
+class AllSettingsPayload(BaseModel):
+    apiKey: str = ""
+    model: str = ""
+    confirm_delete: str = "true"
+    no_auto_password: str = "true"
+    ask_before_email: str = "true"
+
 # --- REST Endpoints ---
 @app.get("/health")
 def health_check():
@@ -63,6 +83,27 @@ def load_settings():
 @app.post("/api/settings")
 def save_settings(payload: SettingsPayload):
     set_setting("gemini_api_key", payload.apiKey)
+    return {"status": "success"}
+
+@app.get("/api/settings/all")
+def load_all_settings():
+    return {
+        "apiKey": get_setting("gemini_api_key", ""),
+        "model": get_setting("model", "gemini-3.6-flash"),
+        "confirm_delete": get_setting("confirm_delete", "true"),
+        "no_auto_password": get_setting("no_auto_password", "true"),
+        "ask_before_email": get_setting("ask_before_email", "true"),
+    }
+
+@app.post("/api/settings/all")
+def save_all_settings(payload: AllSettingsPayload):
+    if payload.apiKey:
+        set_setting("gemini_api_key", payload.apiKey)
+    if payload.model:
+        set_setting("model", payload.model)
+    set_setting("confirm_delete", payload.confirm_delete)
+    set_setting("no_auto_password", payload.no_auto_password)
+    set_setting("ask_before_email", payload.ask_before_email)
     return {"status": "success"}
 
 # --- WebSocket Manager ---
@@ -84,23 +125,24 @@ class ConnectionManager:
         await websocket.send_json(message)
 
     async def broadcast(self, message: Dict[str, Any]):
+        dead_connections = []
         for connection in self.active_connections:
             try:
                 await connection.send_json(message)
             except Exception as e:
                 print(f"Error broadcasting message: {e}")
-                self.active_connections.remove(connection)
+                dead_connections.append(connection)
+        # Remove dead connections AFTER iteration to avoid RuntimeError
+        for conn in dead_connections:
+            if conn in self.active_connections:
+                self.active_connections.remove(conn)
 
 manager = ConnectionManager()
 
-# --- Message Envelope Wrapper ---
-def create_envelope(msg_type: str, payload: Any) -> Dict[str, Any]:
-    return {
-        "type": msg_type,
-        "id": str(uuid.uuid4()),
-        "timestamp": datetime.now().isoformat(),
-        "payload": payload
-    }
+# create_envelope is imported from backend.utils
+
+# Track active asyncio tasks for cancellation support
+_active_tasks: Dict[str, asyncio.Task] = {}
 
 # --- Real Task Execution Pipeline ---
 
@@ -215,11 +257,34 @@ async def websocket_endpoint(websocket: WebSocket):
                 command = payload.get("command", "")
                 save_message(message.get("id", str(uuid.uuid4())), "user", command)
                 # Run the task execution loop as background task
-                asyncio.create_task(run_task(command, websocket))
+                task_async = asyncio.create_task(run_task(command, websocket))
+                # Track for cancellation
+                task_id_ref = f"latest-{id(websocket)}"
+                _active_tasks[task_id_ref] = task_async
+                task_async.add_done_callback(lambda _: _active_tasks.pop(task_id_ref, None))
+
+            elif msg_type == "task:cancel":
+                task_id_ref = f"latest-{id(websocket)}"
+                task_async = _active_tasks.get(task_id_ref)
+                if task_async and not task_async.done():
+                    task_async.cancel()
+                    await manager.send_json(
+                        create_envelope("task:complete", {
+                            "taskId": payload.get("taskId", ""),
+                            "summary": "⚠️ Task was cancelled by user.",
+                        }),
+                        websocket
+                    )
                 
             elif msg_type == "settings:update":
                 api_key = payload.get("apiKey", "")
-                set_setting("gemini_api_key", api_key)
+                if api_key:
+                    set_setting("gemini_api_key", api_key)
+                if payload.get("model"):
+                    set_setting("model", payload["model"])
+                for key in ["confirm_delete", "no_auto_password", "ask_before_email"]:
+                    if key in payload:
+                        set_setting(key, payload[key])
                 await manager.send_json(
                     create_envelope("status", {"state": "idle", "message": "Settings updated"}),
                     websocket
@@ -230,16 +295,7 @@ async def websocket_endpoint(websocket: WebSocket):
         print(f"WebSocket error: {e}")
         manager.disconnect(websocket)
 
-@app.on_event("startup")
-def on_startup():
-    # Setup database folder and schema tables
-    init_db()
-
-@app.on_event("shutdown")
-async def on_shutdown():
-    global _active_browser
-    if _active_browser:
-        await _active_browser.close()
+# Startup/shutdown handled by lifespan context manager above
 
 if __name__ == "__main__":
     uvicorn.run("backend.main:app", host=WS_HOST, port=WS_PORT, reload=False)

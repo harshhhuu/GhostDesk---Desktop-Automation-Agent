@@ -39,6 +39,14 @@ interface AppState {
   // WebSocket
   wsSendMessage: ((type: string, payload: any) => void) | null
   setWsSendMessage: (fn: (type: string, payload: any) => void) => void
+
+  // Task execution lock
+  isTaskRunning: boolean
+  setTaskRunning: (running: boolean) => void
+
+  // Live View
+  latestScreenshot: string | null
+  setLatestScreenshot: (screenshot: string | null) => void
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -103,5 +111,13 @@ export const useAppStore = create<AppState>((set) => ({
 
   // WebSocket
   wsSendMessage: null,
-  setWsSendMessage: (fn) => set({ wsSendMessage: fn })
+  setWsSendMessage: (fn) => set({ wsSendMessage: fn }),
+
+  // Task execution lock
+  isTaskRunning: false,
+  setTaskRunning: (running) => set({ isTaskRunning: running }),
+
+  // Live View
+  latestScreenshot: null,
+  setLatestScreenshot: (screenshot) => set({ latestScreenshot: screenshot }),
 }))
