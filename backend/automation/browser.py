@@ -48,6 +48,20 @@ class BrowserAutomation:
 
         self._playwright = await async_playwright().start()
 
+        # 1. First attempt: Attach to existing open Chrome if running with --remote-debugging-port=9222
+        try:
+            self._browser = await self._playwright.chromium.connect_over_cdp(
+                "http://127.0.0.1:9222",
+                slow_mo=250 if not headless else 0,
+            )
+            self._context = self._browser.contexts[0] if self._browser.contexts else await self._browser.new_context()
+            self._page = await self._context.new_page()
+            print("🚀 Attached directly to your existing open Chrome (port 9222) with all your logged-in accounts!")
+            return
+        except Exception:
+            # Chrome not running with CDP, fallback to dedicated persistent profile
+            pass
+
         launch_args = [
             "--disable-blink-features=AutomationControlled",
             "--no-sandbox",
