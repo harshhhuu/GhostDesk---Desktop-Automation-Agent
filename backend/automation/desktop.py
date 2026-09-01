@@ -39,11 +39,12 @@ APP_REGISTRY: Dict[str, str] = {
     "snipping tool": "snippingtool.exe",
 }
 
-# Blocked commands for safety
+# Blocked dangerous shell/disk operations for safety
 BLOCKED_COMMANDS = [
-    "format", "diskpart", "shutdown", "restart", "regedit",
-    "reg delete", "reg add", "rmdir /s c:", "del /s c:",
-    "remove-item c:", "remove-item -recurse c:",
+    "format c:", "format d:", "format e:", "format.com",
+    "diskpart", "shutdown /", "shutdown -", "shutdown.exe",
+    "reg delete", "rmdir /s /q c:", "del /f /s /q c:\\",
+    "remove-item -recurse -force c:\\", "remove-item c:\\ -recurse",
 ]
 
 
@@ -449,6 +450,13 @@ class DesktopAutomation:
         try:
             import openpyxl
             local_vars["openpyxl"] = openpyxl
+        except Exception:
+            pass
+
+        try:
+            import docx
+            local_vars["docx"] = docx
+            local_vars["Document"] = docx.Document
         except Exception:
             pass
 
