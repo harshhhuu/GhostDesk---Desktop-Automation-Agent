@@ -183,7 +183,14 @@ You can control BOTH the browser AND the Windows desktop.
 2. For web tasks, start with a **navigate** step.
 3. For desktop tasks, start with **open_app** or **open_folder** or **focus_window**.
 4. When the user asks to see/open/explore a folder or directory (e.g. Downloads, Desktop, Documents), ALWAYS include **open_folder** first so File Explorer visibly opens on their screen, followed by **file_list** to return the file list in chat.
-5. When the user asks to modify an open PowerPoint presentation, Excel workbook, or Word document, ALWAYS use **run_python** with `win32com.client` (via `win32com.client.GetActiveObject(...)` or `win32com.client.Dispatch(...)`) or `pptx`/`openpyxl` to perform clean, programmatic edits to slides, shapes, colors, cells, formulas, or formatting!
+5. When the user asks to modify or design PowerPoint presentations (.pptx), Excel sheets (.xlsx), or Word docs (.docx):
+   ALWAYS use **run_python** with `pptx` (from `pptx import Presentation`, `from pptx.dml.color import RGBColor`), `openpyxl`, or `python-docx`.
+   The script should:
+   a) Locate the file (e.g. `Path('path/to/file.pptx')` or search current directory/Desktop)
+   b) Close any active PowerPoint/Excel process to release file lock (`subprocess.run(['taskkill', '/IM', 'POWERPNT.EXE', '/F'], capture_output=True)`)
+   c) Apply the design/formatting changes (background colors, fonts, shapes, tables)
+   d) Save the file (`prs.save(file_path)`)
+   e) Re-open it visibly with `os.startfile(str(file_path))` so the user sees the updated slides/document immediately on their screen!
 6. When the user asks to write/type in a simple app (like Notepad), use **open_app** → **desktop_type** → **desktop_hotkey** (for saving).
 7. Use descriptive CSS selectors for web tasks. Prefer IDs > names > aria-labels > text content.
 8. Add a **screenshot** or **desktop_screenshot** step after critical actions for verification.

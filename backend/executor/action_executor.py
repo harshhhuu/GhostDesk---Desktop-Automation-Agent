@@ -69,8 +69,14 @@ class ActionExecutor:
             try:
                 result = await self._run_tool(step.tool, step.args)
                 setattr(step, "last_result", result)
+
+                # Check if the tool returned an error message
+                res_str = str(result).strip()
+                if res_str.startswith("Failed") or res_str.startswith("Error") or res_str.startswith("BLOCKED") or "execution error" in res_str.lower():
+                    raise RuntimeError(res_str)
+
             except Exception as e:
-                result = f"Error: {e}"
+                result = str(e)
                 log_action(self.task_id, "error", f"Step {step.step} failed: {e}")
 
                 # Notify frontend of failure
@@ -81,7 +87,7 @@ class ActionExecutor:
                     "verified": False,
                     "status": "failed",
                 }))
-                results.append(f"Step {step.step} FAILED: {step.description} — {result}")
+                results.append(f"- **Step {step.step}**: {step.description} — ❌ *Failed: {result}*")
                 continue
 
             # 3. Verify the step (DOM-first, speed rule #3)

@@ -66,23 +66,54 @@ class DesktopAutomation:
     # --- Application & Folder Control ---
 
     async def open_application(self, name_or_path: str) -> str:
-        """Launch an application visibly in the foreground."""
+        """Launch an application or open a file visibly in the foreground."""
         app_name = name_or_path.lower().strip()
 
-        # Check the registry
-        executable = APP_REGISTRY.get(app_name, name_or_path)
-
-        try:
-            # Use os.startfile for native Windows shell execution (brings window to foreground)
-            os.startfile(executable)
-            await asyncio.sleep(1.0)  # Wait for app window to appear
-            return f"Opened application: {name_or_path}"
-        except Exception:
+        # 1. Check if direct file or path exists
+        p = Path(name_or_path).expanduser()
+        if p.exists():
             try:
-                # Fallback to subprocess
+                os.startfile(str(p))
+                await asyncio.sleep(1.2)
+                return f"Opened file: {p}"
+            except Exception as e:
+                return f"Failed to open file {p}: {e}"
+
+        # 2. If it's a known application name (notepad, excel, powerpoint, etc.)
+        if app_name in APP_REGISTRY:
+            executable = APP_REGISTRY[app_name]
+            try:
+                os.startfile(executable)
+                await asyncio.sleep(1.0)
+                return f"Opened application: {name_or_path}"
+            except Exception:
                 subprocess.Popen(f'start "" "{executable}"', shell=True)
                 await asyncio.sleep(1.0)
                 return f"Opened application: {name_or_path}"
+
+        # 3. If user asked for a specific file like "capstone" or "capstone.pptx", search common folders
+        for search_dir in [Path.cwd(), Path.cwd().parent, Path.home() / "Desktop", Path.home() / "Documents", Path.home() / "Downloads"]:
+            if search_dir.exists():
+                matches = list(search_dir.glob(f"*{name_or_path}*"))
+                if matches:
+                    matched_file = matches[0]
+                    try:
+                        os.startfile(str(matched_file))
+                        await asyncio.sleep(1.2)
+                        return f"Opened file: {matched_file.name}"
+                    except Exception as e:
+                        return f"Failed to open {matched_file}: {e}"
+
+        # 4. General start command fallback
+        try:
+            os.startfile(name_or_path)
+            await asyncio.sleep(1.0)
+            return f"Opened: {name_or_path}"
+        except Exception:
+            try:
+                subprocess.Popen(f'start "" "{name_or_path}"', shell=True)
+                await asyncio.sleep(1.0)
+                return f"Opened: {name_or_path}"
             except Exception as e:
                 return f"Failed to open {name_or_path}: {e}"
 
