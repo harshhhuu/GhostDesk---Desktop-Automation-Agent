@@ -32,42 +32,62 @@ class BrowserAutomation:
         return self._page is not None and not self._page.is_closed()
 
     async def launch(self, headless: Optional[bool] = None) -> None:
-        """Launch Chromium browser (headed or headless). Reuses if already open."""
+        """Launch persistent Chrome browser context. Preserves all logins, cookies, and tabs."""
         if self.is_launched:
             return
 
         from backend.db.database import get_setting
+        from backend.config import APP_DATA_DIR
+
         if headless is None:
             # Default to False (visible browser) so you can see it working!
             headless = get_setting("browser_headless", "false").lower() == "true"
 
+        profile_dir = APP_DATA_DIR / "browser_profile"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+
         self._playwright = await async_playwright().start()
-        self._browser = await self._playwright.chromium.launch(
-            headless=headless,
-            slow_mo=300 if not headless else 0, # slight delay when visible so actions are clearly visible to human eye
-            args=[
-                "--disable-blink-features=AutomationControlled",
-                "--no-sandbox",
-            ]
-        )
-        self._context = await self._browser.new_context(
-            viewport={"width": 1366, "height": 768},
-            user_agent=(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/120.0.0.0 Safari/537.36"
+
+        launch_args = [
+            "--disable-blink-features=AutomationControlled",
+            "--no-sandbox",
+            "--disable-infobars",
+        ]
+
+        # Try opening with installed Google Chrome channel first so it feels like your native browser
+        try:
+            self._context = await self._playwright.chromium.launch_persistent_context(
+                user_data_dir=str(profile_dir),
+                channel="chrome",
+                headless=headless,
+                slow_mo=250 if not headless else 0,
+                viewport={"width": 1366, "height": 768},
+                args=launch_args,
             )
-        )
-        self._page = await self._context.new_page()
-        mode_str = "headless" if headless else "visible/headed"
-        print(f"Browser launched ({mode_str} Chromium)")
+            browser_name = "Google Chrome"
+        except Exception as e:
+            print(f"Could not launch Chrome channel ({e}), falling back to Chromium")
+            self._context = await self._playwright.chromium.launch_persistent_context(
+                user_data_dir=str(profile_dir),
+                headless=headless,
+                slow_mo=250 if not headless else 0,
+                viewport={"width": 1366, "height": 768},
+                args=launch_args,
+            )
+            browser_name = "Chromium"
+
+        if len(self._context.pages) > 0:
+            self._page = self._context.pages[0]
+        else:
+            self._page = await self._context.new_page()
+
+        mode_str = "headless" if headless else "visible"
+        print(f"Browser launched ({mode_str} {browser_name} with persistent profile at {profile_dir})")
 
     async def close(self) -> None:
-        """Close the browser and clean up."""
+        """Close the browser context and clean up."""
         if self._context:
             await self._context.close()
-        if self._browser:
-            await self._browser.close()
         if self._playwright:
             await self._playwright.stop()
         self._page = None
