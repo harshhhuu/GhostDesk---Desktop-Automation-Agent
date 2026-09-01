@@ -92,78 +92,103 @@ def create_envelope(msg_type: str, payload: Any) -> Dict[str, Any]:
         "payload": payload
     }
 
-# --- Mock Executor Loop (Week 2 Mocking) ---
-async def run_mock_task(command: str, websocket: WebSocket):
+# --- Real Task Execution Pipeline ---
+
+async def run_task(command: str, websocket: WebSocket):
+    """Full AI pipeline: Plan → Launch Browser → Execute → Verify → Report."""
     task_id = f"task-{uuid.uuid4().hex[:8]}"
     create_task(task_id, command)
-    
-    # 1. Broadcast task start
-    await manager.send_json(
-        create_envelope("task:start", {
+
+    # Helper to send messages to this specific client
+    async def send(msg):
+        await manager.send_json(msg, websocket)
+
+    # 1. Notify frontend — task started
+    await send(create_envelope("task:start", {
+        "taskId": task_id,
+        "command": command,
+    }))
+
+    try:
+        # 2. Initialize LLM provider
+        from backend.llm.provider import get_provider
+        from backend.planner.task_planner import TaskPlanner
+        from backend.automation.browser import BrowserAutomation
+        from backend.executor.action_executor import ActionExecutor
+
+        provider = get_provider()
+        planner = TaskPlanner(provider)
+
+        # 3. Plan + Launch browser IN PARALLEL (speed rule #5)
+        log_action(task_id, "info", f"Planning task: '{command}'")
+        browser = BrowserAutomation()
+
+        plan_task = asyncio.create_task(planner.plan(command))
+        browser_task = asyncio.create_task(browser.launch())
+
+        plan = await plan_task
+        await browser_task
+
+        log_action(task_id, "success", f"Plan generated: {len(plan.steps)} steps")
+
+        # 4. Send plan to frontend
+        plan_steps = [
+            {
+                "step": s.step,
+                "tool": s.tool,
+                "description": s.description,
+                "status": "pending",
+            }
+            for s in plan.steps
+        ]
+        await send(create_envelope("task:plan", {
             "taskId": task_id,
-            "command": command
-        }),
-        websocket
-    )
-    
-    # 2. Simulate Planning
-    log_action(task_id, "info", f"Received command: '{command}'")
-    await asyncio.sleep(1)
-    
-    steps = [
-        {"step": 1, "tool": "browser_navigate", "description": "Open website"},
-        {"step": 2, "tool": "browser_type", "description": "Search for query"},
-        {"step": 3, "tool": "browser_click", "description": "Select item"},
-    ]
-    
-    await manager.send_json(
-        create_envelope("task:plan", {
-            "taskId": task_id,
-            "steps": steps
-        }),
-        websocket
-    )
-    
-    # 3. Simulate step execution
-    for i, step in enumerate(steps, 1):
-        # Step start
-        log_action(task_id, "action", f"Executing: {step['description']}")
-        await manager.send_json(
-            create_envelope("task:step:start", {
-                "taskId": task_id,
-                "stepIndex": i,
-                "description": step["description"]
-            }),
-            websocket
+            "steps": plan_steps,
+        }))
+
+        # 5. Execute the plan
+        executor = ActionExecutor(
+            browser=browser,
+            provider=provider,
+            send=send,
+            task_id=task_id,
         )
-        
-        await asyncio.sleep(1.5)
-        
-        # Step complete
-        log_action(task_id, "success", f"Completed: {step['description']}")
-        await manager.send_json(
-            create_envelope("task:step:done", {
-                "taskId": task_id,
-                "stepIndex": i,
-                "result": f"Executed tool {step['tool']} successfully.",
-                "verified": True
-            }),
-            websocket
-        )
-    
-    # 4. Complete task
-    update_task_status(task_id, "completed", result="Task completed successfully (mocked).")
-    
-    reply_content = f"I've completed your task: **\"{command}\"**!\n\nAll 3 execution steps were simulated successfully."
-    save_message(str(uuid.uuid4()), "assistant", reply_content, task_id)
-    
-    await manager.send_json(
-        create_envelope("task:complete", {
+        summary = await executor.execute(plan)
+
+        # 6. Clean up browser
+        await browser.close()
+
+        # 7. Complete task
+        update_task_status(task_id, "completed", result=summary)
+        reply_content = f"I've completed your task: **\"{command}\"**!\n\n{summary}"
+        save_message(str(uuid.uuid4()), "assistant", reply_content, task_id)
+
+        await send(create_envelope("task:complete", {
             "taskId": task_id,
-            "summary": reply_content
-        }),
-        websocket
-    )
+            "summary": reply_content,
+        }))
+
+    except ValueError as e:
+        # No API key configured — run mock instead
+        error_msg = str(e)
+        log_action(task_id, "error", f"LLM error: {error_msg}")
+        update_task_status(task_id, "failed", error=error_msg)
+
+        await send(create_envelope("task:complete", {
+            "taskId": task_id,
+            "summary": f"⚠️ {error_msg}\n\nPlease set your Gemini API key in Settings.",
+        }))
+
+    except Exception as e:
+        # Unexpected error
+        error_msg = f"Task execution failed: {e}"
+        log_action(task_id, "error", error_msg)
+        update_task_status(task_id, "failed", error=str(e))
+
+        await send(create_envelope("task:complete", {
+            "taskId": task_id,
+            "summary": f"❌ {error_msg}",
+        }))
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
@@ -181,7 +206,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 command = payload.get("command", "")
                 save_message(message.get("id", str(uuid.uuid4())), "user", command)
                 # Run the task execution loop as background task
-                asyncio.create_task(run_mock_task(command, websocket))
+                asyncio.create_task(run_task(command, websocket))
                 
             elif msg_type == "settings:update":
                 api_key = payload.get("apiKey", "")
