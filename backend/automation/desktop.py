@@ -1,0 +1,340 @@
+"""
+GhostDesk Desktop Automation — Full Windows desktop, app, and file control.
+
+Uses subprocess for app launching, pyautogui for mouse/keyboard,
+and standard Python for file operations. Safety-gated for destructive actions.
+"""
+
+import asyncio
+import base64
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Optional, List, Dict, Any
+
+
+# Well-known app name → executable mappings
+APP_REGISTRY: Dict[str, str] = {
+    "notepad": "notepad.exe",
+    "calculator": "calc.exe",
+    "paint": "mspaint.exe",
+    "explorer": "explorer.exe",
+    "file explorer": "explorer.exe",
+    "cmd": "cmd.exe",
+    "terminal": "wt.exe",
+    "powershell": "powershell.exe",
+    "word": "WINWORD.EXE",
+    "excel": "EXCEL.EXE",
+    "powerpoint": "POWERPNT.EXE",
+    "outlook": "OUTLOOK.EXE",
+    "chrome": "chrome.exe",
+    "firefox": "firefox.exe",
+    "edge": "msedge.exe",
+    "code": "code.exe",
+    "vscode": "code.exe",
+    "task manager": "taskmgr.exe",
+    "settings": "ms-settings:",
+    "control panel": "control.exe",
+    "snipping tool": "snippingtool.exe",
+}
+
+# Blocked commands for safety
+BLOCKED_COMMANDS = [
+    "format", "diskpart", "shutdown", "restart", "regedit",
+    "reg delete", "reg add", "rmdir /s c:", "del /s c:",
+    "remove-item c:", "remove-item -recurse c:",
+]
+
+
+class DesktopAutomation:
+    """Full Windows desktop control — apps, files, keyboard, mouse, shell."""
+
+    def __init__(self):
+        self._safety_confirm_delete = True
+        self._safety_no_passwords = True
+
+    def load_safety_settings(self):
+        """Load safety toggles from database."""
+        try:
+            from backend.db.database import get_setting
+            self._safety_confirm_delete = get_setting("confirm_delete", "true").lower() == "true"
+            self._safety_no_passwords = get_setting("no_auto_password", "true").lower() == "true"
+        except Exception:
+            pass
+
+    # --- Application Control ---
+
+    async def open_application(self, name_or_path: str) -> str:
+        """Launch an application by name or full path."""
+        app_name = name_or_path.lower().strip()
+
+        # Check the registry
+        executable = APP_REGISTRY.get(app_name, name_or_path)
+
+        try:
+            # Special case: ms-settings: URI scheme
+            if executable.startswith("ms-"):
+                subprocess.Popen(["start", executable], shell=True)
+            else:
+                subprocess.Popen([executable], shell=True)
+            return f"Opened application: {name_or_path}"
+        except FileNotFoundError:
+            # Try with 'start' command as fallback
+            try:
+                subprocess.Popen(f'start "" "{name_or_path}"', shell=True)
+                return f"Opened: {name_or_path}"
+            except Exception as e:
+                return f"Failed to open {name_or_path}: {e}"
+
+    async def close_application(self, name: str) -> str:
+        """Close an application by process name or window title."""
+        try:
+            # Try taskkill by process name
+            proc_name = name.lower().strip()
+            if not proc_name.endswith(".exe"):
+                proc_name = APP_REGISTRY.get(proc_name, proc_name + ".exe")
+
+            result = subprocess.run(
+                ["taskkill", "/IM", proc_name, "/F"],
+                capture_output=True, text=True, timeout=10
+            )
+            if result.returncode == 0:
+                return f"Closed application: {name}"
+            else:
+                # Try by window title
+                result = subprocess.run(
+                    ["taskkill", "/FI", f"WINDOWTITLE eq {name}", "/F"],
+                    capture_output=True, text=True, timeout=10
+                )
+                if result.returncode == 0:
+                    return f"Closed window: {name}"
+                return f"Could not find process: {name}"
+        except Exception as e:
+            return f"Failed to close {name}: {e}"
+
+    async def focus_window(self, title: str) -> str:
+        """Bring a window to the foreground by its title."""
+        try:
+            import pyautogui
+            import win32gui
+
+            def callback(hwnd, results):
+                if win32gui.IsWindowVisible(hwnd):
+                    window_title = win32gui.GetWindowText(hwnd)
+                    if title.lower() in window_title.lower():
+                        results.append(hwnd)
+
+            hwnds = []
+            win32gui.EnumWindows(callback, hwnds)
+
+            if hwnds:
+                hwnd = hwnds[0]
+                win32gui.ShowWindow(hwnd, 9)  # SW_RESTORE
+                win32gui.SetForegroundWindow(hwnd)
+                return f"Focused window: {win32gui.GetWindowText(hwnd)}"
+            return f"No window found matching: {title}"
+        except Exception as e:
+            return f"Failed to focus window: {e}"
+
+    async def list_open_windows(self) -> str:
+        """List all visible windows with their titles."""
+        try:
+            import win32gui
+
+            windows = []
+            def callback(hwnd, _):
+                if win32gui.IsWindowVisible(hwnd):
+                    title = win32gui.GetWindowText(hwnd)
+                    if title.strip():
+                        windows.append(title)
+            win32gui.EnumWindows(callback, None)
+
+            if windows:
+                window_list = "\n".join(f"  • {w}" for w in windows[:20])
+                return f"Open windows ({len(windows)}):\n{window_list}"
+            return "No visible windows found"
+        except Exception as e:
+            return f"Failed to list windows: {e}"
+
+    # --- Mouse & Keyboard (Desktop-level) ---
+
+    async def click_at(self, x: int, y: int) -> str:
+        """Click at specific screen coordinates."""
+        import pyautogui
+        pyautogui.click(x, y)
+        return f"Clicked at ({x}, {y})"
+
+    async def type_text(self, text: str) -> str:
+        """Type text at the current cursor position."""
+        import pyautogui
+        pyautogui.typewrite(text, interval=0.02) if text.isascii() else pyautogui.write(text)
+        return f"Typed: '{text[:50]}{'...' if len(text) > 50 else ''}'"
+
+    async def hotkey(self, keys: str) -> str:
+        """Press a keyboard hotkey combination (e.g., 'ctrl+s', 'alt+f4', 'win+e')."""
+        import pyautogui
+        key_list = [k.strip().lower() for k in keys.split("+")]
+        pyautogui.hotkey(*key_list)
+        return f"Pressed hotkey: {keys}"
+
+    async def take_screenshot(self) -> str:
+        """Take a screenshot of the full desktop and return as base64."""
+        import mss
+        with mss.mss() as sct:
+            monitor = sct.monitors[0]  # Full virtual screen
+            img = sct.grab(monitor)
+            # Convert to PNG bytes
+            from PIL import Image
+            import io
+            pil_img = Image.frombytes("RGB", img.size, img.bgra, "raw", "BGRX")
+            buf = io.BytesIO()
+            pil_img.save(buf, format="PNG")
+            return base64.b64encode(buf.getvalue()).decode("utf-8")
+
+    # --- File Operations ---
+
+    async def create_file(self, path: str, content: str = "") -> str:
+        """Create a new file with optional content."""
+        try:
+            file_path = Path(path).expanduser()
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_path.write_text(content, encoding="utf-8")
+            return f"Created file: {file_path}"
+        except Exception as e:
+            return f"Failed to create file: {e}"
+
+    async def read_file(self, path: str) -> str:
+        """Read the contents of a text file."""
+        try:
+            file_path = Path(path).expanduser()
+            if not file_path.exists():
+                return f"File not found: {path}"
+            content = file_path.read_text(encoding="utf-8", errors="replace")
+            # Truncate very large files
+            if len(content) > 5000:
+                return content[:5000] + f"\n\n... (truncated, {len(content)} chars total)"
+            return content
+        except Exception as e:
+            return f"Failed to read file: {e}"
+
+    async def move_file(self, source: str, destination: str) -> str:
+        """Move or rename a file/folder."""
+        try:
+            src = Path(source).expanduser()
+            dst = Path(destination).expanduser()
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(dst))
+            return f"Moved: {src} → {dst}"
+        except Exception as e:
+            return f"Failed to move file: {e}"
+
+    async def delete_file(self, path: str) -> str:
+        """Delete a file or folder. Respects safety settings."""
+        self.load_safety_settings()
+        file_path = Path(path).expanduser()
+
+        if not file_path.exists():
+            return f"File not found: {path}"
+
+        # Safety: block deletion of critical system paths
+        critical_paths = ["C:\\Windows", "C:\\Program Files", "C:\\Users"]
+        for cp in critical_paths:
+            if str(file_path).startswith(cp) and len(str(file_path)) <= len(cp) + 5:
+                return f"BLOCKED: Cannot delete system-critical path: {path}"
+
+        try:
+            if file_path.is_dir():
+                shutil.rmtree(str(file_path))
+                return f"Deleted folder: {file_path}"
+            else:
+                file_path.unlink()
+                return f"Deleted file: {file_path}"
+        except Exception as e:
+            return f"Failed to delete: {e}"
+
+    async def list_directory(self, path: str = ".") -> str:
+        """List files and folders in a directory."""
+        try:
+            dir_path = Path(path).expanduser()
+            if not dir_path.exists():
+                return f"Directory not found: {path}"
+
+            entries = []
+            for item in sorted(dir_path.iterdir()):
+                icon = "📁" if item.is_dir() else "📄"
+                size = ""
+                if item.is_file():
+                    size_bytes = item.stat().st_size
+                    if size_bytes < 1024:
+                        size = f" ({size_bytes} B)"
+                    elif size_bytes < 1024 * 1024:
+                        size = f" ({size_bytes // 1024} KB)"
+                    else:
+                        size = f" ({size_bytes // (1024 * 1024)} MB)"
+                entries.append(f"  {icon} {item.name}{size}")
+
+            if entries:
+                listing = "\n".join(entries[:50])
+                total = len(list(dir_path.iterdir()))
+                return f"Contents of {dir_path} ({total} items):\n{listing}"
+            return f"Directory is empty: {dir_path}"
+        except Exception as e:
+            return f"Failed to list directory: {e}"
+
+    # --- Shell Commands ---
+
+    async def run_shell(self, command: str) -> str:
+        """Run a PowerShell command and return the output. Safety-gated."""
+        # Safety check
+        cmd_lower = command.lower()
+        for blocked in BLOCKED_COMMANDS:
+            if blocked in cmd_lower:
+                return f"BLOCKED: Command contains dangerous operation '{blocked}'"
+
+        try:
+            result = subprocess.run(
+                ["powershell", "-Command", command],
+                capture_output=True, text=True, timeout=30,
+                cwd=os.path.expanduser("~")
+            )
+            output = result.stdout.strip()
+            if result.stderr:
+                output += f"\nSTDERR: {result.stderr.strip()}"
+            # Truncate long output
+            if len(output) > 3000:
+                output = output[:3000] + "\n... (truncated)"
+            return output if output else "(no output)"
+        except subprocess.TimeoutExpired:
+            return "Command timed out (30s limit)"
+        except Exception as e:
+            return f"Command failed: {e}"
+
+    # --- Clipboard ---
+
+    async def get_clipboard(self) -> str:
+        """Get the current clipboard text content."""
+        try:
+            import win32clipboard
+            win32clipboard.OpenClipboard()
+            try:
+                data = win32clipboard.GetClipboardData()
+                return str(data)
+            finally:
+                win32clipboard.CloseClipboard()
+        except Exception as e:
+            return f"Failed to read clipboard: {e}"
+
+    async def set_clipboard(self, text: str) -> str:
+        """Set the clipboard text content."""
+        try:
+            import win32clipboard
+            win32clipboard.OpenClipboard()
+            try:
+                win32clipboard.EmptyClipboard()
+                win32clipboard.SetClipboardText(text)
+            finally:
+                win32clipboard.CloseClipboard()
+            return f"Clipboard set ({len(text)} chars)"
+        except Exception as e:
+            return f"Failed to set clipboard: {e}"

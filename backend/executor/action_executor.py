@@ -123,8 +123,9 @@ class ActionExecutor:
         return summary
 
     async def _run_tool(self, tool: str, args: Dict[str, Any]) -> str:
-        """Route a tool name to the appropriate browser action."""
-        tool_map = {
+        """Route a tool to browser, desktop, or file handler."""
+        # Browser tools
+        BROWSER_TOOLS = {
             "navigate": self._tool_navigate,
             "click": self._tool_click,
             "type": self._tool_type,
@@ -133,15 +134,57 @@ class ActionExecutor:
             "scroll": self._tool_scroll,
             "wait": self._tool_wait,
             "keyboard": self._tool_keyboard,
+            "keyboard_combo": self._tool_keyboard_combo,
+            "select_option": self._tool_select_option,
+            "check_checkbox": self._tool_check_checkbox,
+            "upload_file": self._tool_upload_file,
+            "download_file": self._tool_download_file,
+            "new_tab": self._tool_new_tab,
+            "switch_tab": self._tool_switch_tab,
+            "close_tab": self._tool_close_tab,
+            "hover": self._tool_hover,
+            "drag_drop": self._tool_drag_drop,
+            "go_back": self._tool_go_back,
+            "go_forward": self._tool_go_forward,
         }
 
-        handler = tool_map.get(tool)
+        # Desktop tools
+        DESKTOP_TOOLS = {
+            "open_app": self._tool_open_app,
+            "close_app": self._tool_close_app,
+            "focus_window": self._tool_focus_window,
+            "list_windows": self._tool_list_windows,
+            "desktop_click": self._tool_desktop_click,
+            "desktop_type": self._tool_desktop_type,
+            "desktop_hotkey": self._tool_desktop_hotkey,
+            "desktop_screenshot": self._tool_desktop_screenshot,
+        }
+
+        # File tools
+        FILE_TOOLS = {
+            "file_create": self._tool_file_create,
+            "file_read": self._tool_file_read,
+            "file_move": self._tool_file_move,
+            "file_delete": self._tool_file_delete,
+            "file_list": self._tool_file_list,
+            "run_command": self._tool_run_command,
+            "clipboard_get": self._tool_clipboard_get,
+            "clipboard_set": self._tool_clipboard_set,
+        }
+
+        handler = BROWSER_TOOLS.get(tool) or DESKTOP_TOOLS.get(tool) or FILE_TOOLS.get(tool)
         if not handler:
             return f"Unknown tool: {tool}"
-
         return await handler(args)
 
-    # --- Tool Implementations ---
+    def _get_desktop(self):
+        """Lazy-init desktop automation."""
+        if not hasattr(self, '_desktop') or self._desktop is None:
+            from backend.automation.desktop import DesktopAutomation
+            self._desktop = DesktopAutomation()
+        return self._desktop
+
+    # --- Browser Tool Implementations ---
 
     async def _tool_navigate(self, args: Dict[str, Any]) -> str:
         url = args.get("url", "")
@@ -184,6 +227,126 @@ class ActionExecutor:
     async def _tool_keyboard(self, args: Dict[str, Any]) -> str:
         key = args.get("key", "Enter")
         return await self.browser.keyboard(key)
+
+    async def _tool_keyboard_combo(self, args: Dict[str, Any]) -> str:
+        keys = args.get("keys", "")
+        if not keys:
+            return "No keys provided"
+        return await self.browser.keyboard_combo(keys)
+
+    async def _tool_select_option(self, args: Dict[str, Any]) -> str:
+        selector = args.get("selector", "")
+        value = args.get("value", "")
+        return await self.browser.select_option(selector, value)
+
+    async def _tool_check_checkbox(self, args: Dict[str, Any]) -> str:
+        selector = args.get("selector", "")
+        checked = args.get("checked", True)
+        return await self.browser.check_checkbox(selector, checked)
+
+    async def _tool_upload_file(self, args: Dict[str, Any]) -> str:
+        selector = args.get("selector", "")
+        file_path = args.get("file_path", "")
+        return await self.browser.upload_file(selector, file_path)
+
+    async def _tool_download_file(self, args: Dict[str, Any]) -> str:
+        url = args.get("url", "")
+        return await self.browser.download_file(url)
+
+    async def _tool_new_tab(self, args: Dict[str, Any]) -> str:
+        url = args.get("url", "")
+        return await self.browser.new_tab(url)
+
+    async def _tool_switch_tab(self, args: Dict[str, Any]) -> str:
+        index = args.get("index", 0)
+        return await self.browser.switch_tab(index)
+
+    async def _tool_close_tab(self, _args: Dict[str, Any]) -> str:
+        return await self.browser.close_tab()
+
+    async def _tool_hover(self, args: Dict[str, Any]) -> str:
+        selector = args.get("selector", "")
+        return await self.browser.hover(selector)
+
+    async def _tool_drag_drop(self, args: Dict[str, Any]) -> str:
+        from_sel = args.get("from_selector", "")
+        to_sel = args.get("to_selector", "")
+        return await self.browser.drag_drop(from_sel, to_sel)
+
+    async def _tool_go_back(self, _args: Dict[str, Any]) -> str:
+        return await self.browser.go_back()
+
+    async def _tool_go_forward(self, _args: Dict[str, Any]) -> str:
+        return await self.browser.go_forward()
+
+    # --- Desktop Tool Implementations ---
+
+    async def _tool_open_app(self, args: Dict[str, Any]) -> str:
+        name = args.get("name", "")
+        return await self._get_desktop().open_application(name)
+
+    async def _tool_close_app(self, args: Dict[str, Any]) -> str:
+        name = args.get("name", "")
+        return await self._get_desktop().close_application(name)
+
+    async def _tool_focus_window(self, args: Dict[str, Any]) -> str:
+        title = args.get("title", "")
+        return await self._get_desktop().focus_window(title)
+
+    async def _tool_list_windows(self, _args: Dict[str, Any]) -> str:
+        return await self._get_desktop().list_open_windows()
+
+    async def _tool_desktop_click(self, args: Dict[str, Any]) -> str:
+        x = args.get("x", 0)
+        y = args.get("y", 0)
+        return await self._get_desktop().click_at(x, y)
+
+    async def _tool_desktop_type(self, args: Dict[str, Any]) -> str:
+        text = args.get("text", "")
+        return await self._get_desktop().type_text(text)
+
+    async def _tool_desktop_hotkey(self, args: Dict[str, Any]) -> str:
+        keys = args.get("keys", "")
+        return await self._get_desktop().hotkey(keys)
+
+    async def _tool_desktop_screenshot(self, _args: Dict[str, Any]) -> str:
+        b64 = await self._get_desktop().take_screenshot()
+        return f"Desktop screenshot captured ({len(b64)} chars)"
+
+    # --- File Tool Implementations ---
+
+    async def _tool_file_create(self, args: Dict[str, Any]) -> str:
+        path = args.get("path", "")
+        content = args.get("content", "")
+        return await self._get_desktop().create_file(path, content)
+
+    async def _tool_file_read(self, args: Dict[str, Any]) -> str:
+        path = args.get("path", "")
+        return await self._get_desktop().read_file(path)
+
+    async def _tool_file_move(self, args: Dict[str, Any]) -> str:
+        source = args.get("source", "")
+        destination = args.get("destination", "")
+        return await self._get_desktop().move_file(source, destination)
+
+    async def _tool_file_delete(self, args: Dict[str, Any]) -> str:
+        path = args.get("path", "")
+        return await self._get_desktop().delete_file(path)
+
+    async def _tool_file_list(self, args: Dict[str, Any]) -> str:
+        path = args.get("path", ".")
+        return await self._get_desktop().list_directory(path)
+
+    async def _tool_run_command(self, args: Dict[str, Any]) -> str:
+        command = args.get("command", "")
+        return await self._get_desktop().run_shell(command)
+
+    async def _tool_clipboard_get(self, _args: Dict[str, Any]) -> str:
+        return await self._get_desktop().get_clipboard()
+
+    async def _tool_clipboard_set(self, args: Dict[str, Any]) -> str:
+        text = args.get("text", "")
+        return await self._get_desktop().set_clipboard(text)
 
     # --- Verification (Speed Rule #3: DOM-first) ---
 

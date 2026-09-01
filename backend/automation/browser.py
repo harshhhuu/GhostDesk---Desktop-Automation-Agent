@@ -217,6 +217,145 @@ class BrowserAutomation:
         await self.page.keyboard.press(key)
         return f"Pressed key: {key}"
 
+    # --- Advanced Browser Actions (Phase 3) ---
+
+    async def keyboard_combo(self, keys: str) -> str:
+        """Press a keyboard combination like Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+S."""
+        parts = [k.strip() for k in keys.split("+")]
+        # Hold modifier keys, press the last key
+        modifiers = parts[:-1]
+        final_key = parts[-1]
+
+        for mod in modifiers:
+            await self.page.keyboard.down(mod)
+        await self.page.keyboard.press(final_key)
+        for mod in reversed(modifiers):
+            await self.page.keyboard.up(mod)
+
+        return f"Pressed combo: {keys}"
+
+    async def select_option(self, selector: str, value: str) -> str:
+        """Select an option from a dropdown <select> element."""
+        try:
+            element = self.page.locator(selector).first
+            await element.select_option(value=value, timeout=5000)
+            return f"Selected option '{value}' in {selector}"
+        except Exception:
+            try:
+                await element.select_option(label=value, timeout=5000)
+                return f"Selected option by label '{value}' in {selector}"
+            except Exception as e:
+                return f"Failed to select option: {e}"
+
+    async def check_checkbox(self, selector: str, checked: bool = True) -> str:
+        """Toggle a checkbox on or off."""
+        try:
+            element = self.page.locator(selector).first
+            if checked:
+                await element.check(timeout=5000)
+            else:
+                await element.uncheck(timeout=5000)
+            return f"{'Checked' if checked else 'Unchecked'}: {selector}"
+        except Exception as e:
+            return f"Failed to toggle checkbox: {e}"
+
+    async def upload_file(self, selector: str, file_path: str) -> str:
+        """Upload a file via an <input type='file'> element."""
+        try:
+            element = self.page.locator(selector).first
+            await element.set_input_files(file_path, timeout=5000)
+            return f"Uploaded file '{file_path}' to {selector}"
+        except Exception as e:
+            return f"Failed to upload file: {e}"
+
+    async def download_file(self, url: str = "") -> str:
+        """Download a file. If url is given, navigates to it. Otherwise triggers download on current page."""
+        import os
+        downloads_dir = os.path.expanduser("~/Downloads")
+
+        try:
+            async with self.page.expect_download(timeout=30000) as download_info:
+                if url:
+                    await self.page.goto(url)
+                else:
+                    pass  # Assume a download is already being triggered
+            download = await download_info.value
+            save_path = os.path.join(downloads_dir, download.suggested_filename)
+            await download.save_as(save_path)
+            return f"Downloaded: {save_path}"
+        except Exception as e:
+            return f"Download failed: {e}"
+
+    async def new_tab(self, url: str = "") -> str:
+        """Open a new tab, optionally navigating to a URL."""
+        new_page = await self._context.new_page()
+        self._page = new_page
+        if url:
+            await self.navigate(url)
+        return f"Opened new tab{' at ' + url if url else ''}"
+
+    async def switch_tab(self, index: int = 0) -> str:
+        """Switch to a tab by index (0-based)."""
+        pages = self._context.pages
+        if 0 <= index < len(pages):
+            self._page = pages[index]
+            await self._page.bring_to_front()
+            return f"Switched to tab {index}: {self._page.url}"
+        return f"Tab index {index} out of range (have {len(pages)} tabs)"
+
+    async def close_tab(self) -> str:
+        """Close the current tab and switch to the previous one."""
+        pages = self._context.pages
+        if len(pages) <= 1:
+            return "Cannot close the last remaining tab"
+        url = self._page.url
+        await self._page.close()
+        self._page = self._context.pages[-1]
+        await self._page.bring_to_front()
+        return f"Closed tab ({url}), switched to {self._page.url}"
+
+    async def hover(self, selector: str) -> str:
+        """Hover over an element to trigger tooltips or menus."""
+        try:
+            element = self.page.locator(selector).first
+            if await element.count() > 0:
+                await element.hover(timeout=5000)
+                return f"Hovering over: {selector}"
+        except Exception:
+            pass
+        try:
+            element = self.page.get_by_text(selector, exact=False).first
+            if await element.count() > 0:
+                await element.hover(timeout=5000)
+                return f"Hovering over text: {selector}"
+        except Exception as e:
+            return f"Failed to hover: {e}"
+        return f"Element not found for hover: {selector}"
+
+    async def drag_drop(self, from_selector: str, to_selector: str) -> str:
+        """Drag an element and drop it onto another."""
+        try:
+            source = self.page.locator(from_selector).first
+            target = self.page.locator(to_selector).first
+            await source.drag_to(target, timeout=5000)
+            return f"Dragged {from_selector} → {to_selector}"
+        except Exception as e:
+            return f"Drag and drop failed: {e}"
+
+    async def get_page_title(self) -> str:
+        """Get the current page title."""
+        return await self.page.title()
+
+    async def go_back(self) -> str:
+        """Navigate back in browser history."""
+        await self.page.go_back(wait_until="domcontentloaded", timeout=10000)
+        return f"Went back to {self.page.url}"
+
+    async def go_forward(self) -> str:
+        """Navigate forward in browser history."""
+        await self.page.go_forward(wait_until="domcontentloaded", timeout=10000)
+        return f"Went forward to {self.page.url}"
+
     # --- DOM-First Element Discovery (Speed Rule #1) ---
 
     async def get_page_elements(self) -> List[Dict[str, str]]:
