@@ -27,11 +27,17 @@ class BrowserAutomation:
             raise RuntimeError("Browser not launched. Call launch() first.")
         return self._page
 
-    async def launch(self) -> None:
-        """Launch a headless Chromium browser."""
+    async def launch(self, headless: Optional[bool] = None) -> None:
+        """Launch Chromium browser (headed or headless)."""
+        from backend.db.database import get_setting
+        if headless is None:
+            # Default to False (visible browser) so you can see it working!
+            headless = get_setting("browser_headless", "false").lower() == "true"
+
         self._playwright = await async_playwright().start()
         self._browser = await self._playwright.chromium.launch(
-            headless=True,
+            headless=headless,
+            slow_mo=300 if not headless else 0, # slight delay when visible so actions are clearly visible to human eye
             args=[
                 "--disable-blink-features=AutomationControlled",
                 "--no-sandbox",
@@ -46,7 +52,8 @@ class BrowserAutomation:
             )
         )
         self._page = await self._context.new_page()
-        print("Browser launched (headless Chromium)")
+        mode_str = "headless" if headless else "visible/headed"
+        print(f"Browser launched ({mode_str} Chromium)")
 
     async def close(self) -> None:
         """Close the browser and clean up."""

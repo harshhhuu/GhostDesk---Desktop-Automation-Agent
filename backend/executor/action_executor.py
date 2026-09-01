@@ -68,6 +68,7 @@ class ActionExecutor:
             # 2. Execute the action
             try:
                 result = await self._run_tool(step.tool, step.args)
+                setattr(step, "last_result", result)
             except Exception as e:
                 result = f"Error: {e}"
                 log_action(self.task_id, "error", f"Step {step.step} failed: {e}")
@@ -105,14 +106,19 @@ class ActionExecutor:
                 "screenshot": screenshot_b64,
             }))
 
-            results.append(f"Step {step.step} OK: {step.description}")
+            results.append(f"- **Step {step.step}**: {step.description} — ✅ *Done*")
 
             # Small delay between steps for stability
             await asyncio.sleep(0.3)
 
         # Build summary
-        summary = f"Completed {completed}/{total_steps} steps.\n\n"
+        summary = f"### Execution Summary ({completed}/{total_steps} steps completed)\n\n"
         summary += "\n".join(results)
+
+        # If we extracted text during execution, append snippet
+        for step in plan.steps:
+            if step.tool == "extract_text" and hasattr(step, "last_result") and step.last_result:
+                summary += f"\n\n**Extracted Data Preview:**\n```\n{step.last_result[:600]}...\n```"
 
         return summary
 
