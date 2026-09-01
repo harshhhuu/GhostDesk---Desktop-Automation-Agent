@@ -17,7 +17,8 @@ export function useWebSocket() {
     setProgress,
     setWsSendMessage,
     setTaskRunning,
-    setLatestScreenshot
+    setLatestScreenshot,
+    setThinking
   } = useAppStore();
 
   const sendMessage = useCallback((type: string, payload: any) => {
@@ -54,6 +55,7 @@ export function useWebSocket() {
           case 'task:start':
             setAgentStatus('working');
             setTaskRunning(true);
+            setThinking(true, 'analyzing', 'Reviewing command & conversational memory...');
             const newTask: Task = {
               id: payload.taskId,
               command: payload.command,
@@ -67,11 +69,17 @@ export function useWebSocket() {
             setActiveTask(newTask.id);
             break;
 
+          case 'task:thinking':
+            setThinking(true, payload.stage || 'thinking', payload.text || 'Processing...');
+            break;
+
           case 'task:plan':
+            setThinking(false);
             updateTask(payload.taskId, {
               status: 'running',
               plan: {
                 task: payload.command || '',
+                reasoning: payload.reasoning,
                 steps: payload.steps.map((s: any) => ({
                   step: s.step,
                   tool: s.tool || '',
@@ -124,10 +132,12 @@ export function useWebSocket() {
           case 'task:complete':
             setAgentStatus('idle');
             setTaskRunning(false);
+            setThinking(false);
             const assistantMsg: ChatMessage = {
               id: data.id,
               role: 'assistant',
               content: payload.summary,
+              reasoning: payload.reasoning,
               timestamp: new Date()
             };
             addMessage(assistantMsg);
@@ -155,7 +165,7 @@ export function useWebSocket() {
       console.error('WebSocket error:', err);
       ws.current?.close();
     };
-  }, [addMessage, setAgentStatus, addTask, updateTask, setActiveTask, setProgress, setTaskRunning, setLatestScreenshot]);
+  }, [addMessage, setAgentStatus, addTask, updateTask, setActiveTask, setProgress, setTaskRunning, setLatestScreenshot, setThinking]);
 
   useEffect(() => {
     connect();

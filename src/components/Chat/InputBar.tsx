@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback } from 'react'
-import { SendHorizonal, Sparkles } from 'lucide-react'
+import { SendHorizonal, Sparkles, Square } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
 import './Chat.css'
 
@@ -8,6 +8,8 @@ export default function InputBar() {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const addMessage = useAppStore((s) => s.addMessage)
   const isTaskRunning = useAppStore((s) => s.isTaskRunning)
+  const isThinking = useAppStore((s) => s.isThinking)
+  const thinkingText = useAppStore((s) => s.thinkingText)
 
   const handleSend = useCallback(() => {
     const text = input.trim()
@@ -37,8 +39,22 @@ export default function InputBar() {
     }
   }, [input, isTaskRunning, addMessage])
 
+  const handleStop = useCallback(() => {
+    const wsSendMessage = useAppStore.getState().wsSendMessage
+    const activeTaskId = useAppStore.getState().activeTaskId
+    if (wsSendMessage) {
+      wsSendMessage('task:cancel', { taskId: activeTaskId })
+    }
+    useAppStore.getState().setTaskRunning(false)
+    useAppStore.getState().setThinking(false)
+    useAppStore.getState().setAgentStatus('idle')
+  }, [])
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Escape' && isTaskRunning) {
+      e.preventDefault()
+      handleStop()
+    } else if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       handleSend()
     }
@@ -59,24 +75,44 @@ export default function InputBar() {
         <textarea
           ref={inputRef}
           className="input-bar-input"
-          placeholder={isTaskRunning ? "Task in progress..." : "Ask GhostDesk to do something..."}
+          placeholder={
+            isThinking
+              ? (thinkingText || "Thinking and reviewing context...")
+              : isTaskRunning
+              ? "Task in progress..."
+              : "Ask GhostDesk to do something..."
+          }
           value={input}
           onChange={handleInput}
           onKeyDown={handleKeyDown}
           rows={1}
           disabled={isTaskRunning}
         />
-        <button
-          className={`input-bar-send ${input.trim() ? 'active' : ''}`}
-          onClick={handleSend}
-          disabled={!input.trim() || isTaskRunning}
-          title="Send (Enter)"
-        >
-          <SendHorizonal size={18} strokeWidth={2} />
-        </button>
+        {isTaskRunning ? (
+          <button
+            className="input-bar-stop active"
+            onClick={handleStop}
+            title="Stop Task (Esc)"
+          >
+            <Square size={15} fill="currentColor" strokeWidth={0} />
+          </button>
+        ) : (
+          <button
+            className={`input-bar-send ${input.trim() ? 'active' : ''}`}
+            onClick={handleSend}
+            disabled={!input.trim()}
+            title="Send (Enter)"
+          >
+            <SendHorizonal size={18} strokeWidth={2} />
+          </button>
+        )}
       </div>
       <div className="input-bar-hint">
-        Press <kbd>Enter</kbd> to send · <kbd>Shift+Enter</kbd> for new line
+        {isTaskRunning ? (
+          <>Press <kbd>Esc</kbd> or click <b>Stop</b> to cancel execution</>
+        ) : (
+          <>Press <kbd>Enter</kbd> to send · <kbd>Shift+Enter</kbd> for new line</>
+        )}
       </div>
     </div>
   )

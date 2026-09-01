@@ -47,6 +47,12 @@ interface AppState {
   // Live View
   latestScreenshot: string | null
   setLatestScreenshot: (screenshot: string | null) => void
+
+  // Thinking state (Antigravity-style live processing)
+  isThinking: boolean
+  thinkingStage: string
+  thinkingText: string
+  setThinking: (thinking: boolean, stage?: string, text?: string) => void
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -120,4 +126,14 @@ export const useAppStore = create<AppState>((set) => ({
   // Live View
   latestScreenshot: null,
   setLatestScreenshot: (screenshot) => set({ latestScreenshot: screenshot }),
+
+  // Thinking state
+  isThinking: false,
+  thinkingStage: '',
+  thinkingText: '',
+  setThinking: (thinking, stage = '', text = '') => set({
+    isThinking: thinking,
+    thinkingStage: stage,
+    thinkingText: text
+  }),
 }))

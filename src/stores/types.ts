@@ -17,6 +17,7 @@ export interface PlanStep {
 export interface TaskPlan {
   task: string
   steps: PlanStep[]
+  reasoning?: string
 }
 
 export interface ChatMessage {
@@ -26,6 +27,7 @@ export interface ChatMessage {
   timestamp: Date
   plan?: TaskPlan
   screenshot?: string  // base64
+  reasoning?: string
 }
 
 export interface Task {

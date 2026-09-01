@@ -1,5 +1,5 @@
 import Markdown from 'react-markdown'
-import { Ghost, User, CheckCircle2, Circle, Loader2 } from 'lucide-react'
+import { Ghost, User, CheckCircle2, Circle, Loader2, Brain, ChevronDown } from 'lucide-react'
 import type { ChatMessage } from '../../stores/types'
 import './Chat.css'
 
@@ -25,6 +25,20 @@ export default function MessageBubble({ message, index }: Props) {
       )}
 
       <div className={`message-bubble ${isUser ? 'bubble-user' : 'bubble-assistant'}`}>
+        {/* Collapsible Thinking/Reasoning block (Antigravity style) */}
+        {message.reasoning && (
+          <details className="thinking-accordion">
+            <summary className="thinking-summary">
+              <Brain size={14} className="thinking-icon" />
+              <span>Thought Process</span>
+              <ChevronDown size={13} className="thinking-chevron" />
+            </summary>
+            <div className="thinking-body">
+              <Markdown>{message.reasoning}</Markdown>
+            </div>
+          </details>
+        )}
+
         {/* Text content */}
         <div className="message-content">
           <Markdown>{message.content}</Markdown>

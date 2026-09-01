@@ -336,3 +336,159 @@
   border: 1px solid var(--border-light);
   border-radius: 4px;
 }
+
+/* ── Stop Button ── */
+.input-bar-stop {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: #fee2e2;
+  color: #ef4444;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 200ms ease;
+  flex-shrink: 0;
+}
+
+.input-bar-stop:hover {
+  background: #ef4444;
+  color: #ffffff;
+  transform: scale(1.05);
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.35);
+}
+
+.input-bar-stop:active {
+  transform: scale(0.95);
+}
+
+/* ── Antigravity-Style Collapsible Thinking Accordion ── */
+.thinking-accordion {
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(139, 126, 200, 0.06);
+  border: 1px solid rgba(139, 126, 200, 0.15);
+  overflow: hidden;
+  transition: all 200ms ease;
+}
+
+.thinking-accordion[open] {
+  background: rgba(139, 126, 200, 0.08);
+  border-color: rgba(139, 126, 200, 0.3);
+}
+
+.thinking-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent-primary);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+
+.thinking-summary::-webkit-details-marker {
+  display: none;
+}
+
+.thinking-icon {
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+.thinking-chevron {
+  margin-left: auto;
+  color: var(--accent-primary);
+  transition: transform 200ms ease;
+  opacity: 0.7;
+}
+
+.thinking-accordion[open] .thinking-chevron {
+  transform: rotate(180deg);
+}
+
+.thinking-body {
+  padding: 8px 12px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  border-top: 1px solid rgba(139, 126, 200, 0.12);
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.thinking-body p {
+  margin: 0;
+}
+
+/* ── Live Thinking Card (Active Planning State) ── */
+.bubble-thinking {
+  border-left: 3px solid var(--accent-primary);
+  background: linear-gradient(135deg, rgba(237, 233, 247, 0.6), rgba(255, 255, 255, 0.9));
+  animation: fadeInUp 200ms ease-out;
+}
+
+.thinking-live-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-primary);
+  margin-bottom: 4px;
+}
+
+.thinking-brain-pulse {
+  animation: pulseBrain 1.4s ease-in-out infinite;
+}
+
+@keyframes pulseBrain {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 1;
+    color: #a855f7;
+  }
+}
+
+.thinking-live-title {
+  letter-spacing: 0.01em;
+}
+
+.thinking-dots span {
+  animation: waveDots 1.4s infinite;
+  display: inline-block;
+}
+
+.thinking-dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.thinking-dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes waveDots {
+  0%, 60%, 100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  30% {
+    transform: translateY(-2px);
+    opacity: 1;
+  }
+}
+
+.thinking-live-text {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  font-style: italic;
+}
+

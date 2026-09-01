@@ -22,6 +22,7 @@ from backend.db.database import (
     set_setting,
     get_setting,
     save_message,
+    get_messages,
     log_action,
     create_task,
     update_task_status
@@ -162,26 +163,56 @@ async def run_task(command: str, websocket: WebSocket):
     }))
 
     try:
-        # 2. Initialize LLM provider
+        # 2. Initialize LLM provider & load recent conversation context
         from backend.llm.provider import get_provider
         from backend.planner.task_planner import TaskPlanner
         from backend.automation.browser import BrowserAutomation
         from backend.executor.action_executor import ActionExecutor
 
+        # Fetch recent chat context for conversational memory
+        history_rows = get_messages()
+        # Exclude the newly saved user message to get previous history
+        history = [
+            {"role": row["role"], "content": row["content"]}
+            for row in history_rows[:-1]
+        ][-8:]
+
         provider = get_provider()
         planner = TaskPlanner(provider)
+
+        # Notify frontend: Thinking stage 1 (Context analysis)
+        await send(create_envelope("task:thinking", {
+            "taskId": task_id,
+            "stage": "analyzing",
+            "text": "Reviewing command & conversational memory...",
+        }))
 
         # 3. Plan + Launch browser IN PARALLEL (speed rule #5)
         log_action(task_id, "info", f"Planning task: '{command}'")
         browser = get_active_browser()
 
-        plan_task = asyncio.create_task(planner.plan(command))
+        # Notify frontend: Thinking stage 2 (Planning across tools)
+        await send(create_envelope("task:thinking", {
+            "taskId": task_id,
+            "stage": "planning",
+            "text": "Synthesizing execution plan across 38 tools...",
+        }))
+
+        plan_task = asyncio.create_task(planner.plan(command, history=history))
         browser_task = asyncio.create_task(browser.launch())
 
         plan = await plan_task
         await browser_task
 
-        log_action(task_id, "success", f"Plan generated: {len(plan.steps)} steps")
+        log_action(task_id, "success", f"Plan generated: {len(plan.steps)} steps (reasoning: {plan.reasoning})")
+
+        # Notify frontend: Thinking stage 3 (Plan ready with reasoning)
+        await send(create_envelope("task:thinking", {
+            "taskId": task_id,
+            "stage": "ready",
+            "reasoning": plan.reasoning,
+            "text": f"Plan formulated with {len(plan.steps)} steps.",
+        }))
 
         # 4. Send plan to frontend
         plan_steps = [
@@ -195,6 +226,7 @@ async def run_task(command: str, websocket: WebSocket):
         ]
         await send(create_envelope("task:plan", {
             "taskId": task_id,
+            "reasoning": plan.reasoning,
             "steps": plan_steps,
         }))
 
@@ -216,8 +248,19 @@ async def run_task(command: str, websocket: WebSocket):
 
         await send(create_envelope("task:complete", {
             "taskId": task_id,
+            "reasoning": plan.reasoning,
             "summary": reply_content,
         }))
+
+    except asyncio.CancelledError:
+        log_action(task_id, "warning", "Task cancelled by user")
+        update_task_status(task_id, "cancelled", result="Task stopped by user.")
+        save_message(str(uuid.uuid4()), "assistant", "⏹️ **Task stopped.** Execution was cancelled by user.", task_id)
+        await send(create_envelope("task:complete", {
+            "taskId": task_id,
+            "summary": "⏹️ **Task stopped.** Execution was cancelled by user.",
+        }))
+        raise
 
     except ValueError as e:
         # No API key configured — run mock instead

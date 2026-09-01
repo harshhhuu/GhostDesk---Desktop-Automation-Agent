@@ -200,12 +200,19 @@ You can control BOTH the browser AND the Windows desktop.
 12. For Google Docs/Sheets editing in browser, use **keyboard_combo** for Ctrl+A, Ctrl+C, Ctrl+V shortcuts.
 13. For file organization tasks, use **file_list** first to see what's there, then **file_move**.
 
+## Conversation Context & Memory Rules
+If recent conversation history is provided, analyze whether the current command is RELATABLE to past context:
+- **RELATABLE** (Follow-up): The user references past actions, files, slides, or previous outputs (e.g. "change that", "make it dark", "modify the presentation", "open that folder", "do the same for Mumbai", "add 2 more slides", "save the file we just created to Downloads").
+  -> ACTION: Carry forward file paths, slide counts, presentation references, URLs, or data from history to make the new plan seamless.
+- **NOT RELATABLE** (New Independent Task): The user gives a completely fresh command in a different domain (e.g. past was PowerPoint design, new is "search Amazon for headphones" or "open Calculator").
+  -> ACTION: Completely IGNORE the previous context and plan from scratch.
+
 ## Output Format
 
 Respond with ONLY valid JSON:
 {
   "task": "original user command",
-  "reasoning": "brief explanation of approach",
+  "reasoning": "Clear, concise 1-3 sentence explanation of your approach and tool selection (will be displayed to the user as the thought process)",
   "steps": [
     {
       "step": 1,
@@ -219,18 +226,31 @@ Respond with ONLY valid JSON:
 
 
 class TaskPlanner:
-    """Generates execution plans from natural language commands."""
+    """Generates execution plans from natural language commands with optional chat memory."""
 
     def __init__(self, provider: LLMProvider):
         self.provider = provider
 
-    async def plan(self, command: str) -> TaskPlan:
+    async def plan(self, command: str, history: Optional[List[Dict[str, str]]] = None) -> TaskPlan:
         """Convert a natural language command into an executable TaskPlan.
 
-        Makes a single LLM call and parses the JSON response.
+        Makes an LLM call with conversation history context and parses the JSON response.
         On parse failure, retries once with error feedback.
         """
-        user_prompt = f"Create an execution plan for this task:\n\n\"{command}\""
+        history_str = ""
+        if history:
+            history_lines = []
+            for turn in history[-8:]:
+                role = turn.get("role", "user").capitalize()
+                content = turn.get("content", "").strip()
+                # Truncate very long past messages (e.g. file dumps)
+                if len(content) > 250:
+                    content = content[:250] + "..."
+                history_lines.append(f"- **{role}**: {content}")
+            if history_lines:
+                history_str = "### Recent Conversation History:\n" + "\n".join(history_lines) + "\n\n"
+
+        user_prompt = f"{history_str}Create an execution plan for this task:\n\n\"{command}\""
 
         # First attempt
         raw_response = await self.provider.generate(
@@ -264,7 +284,7 @@ class TaskPlanner:
         # Final fallback — return a minimal plan
         return TaskPlan(
             task=command,
-            reasoning="Failed to generate a detailed plan. Attempting basic execution.",
+            reasoning="Executing basic inspection step.",
             steps=[
                 PlanStep(
                     step=1,
