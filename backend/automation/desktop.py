@@ -48,6 +48,40 @@ BLOCKED_COMMANDS = [
 ]
 
 
+def get_system_path(name: str = "desktop") -> Path:
+    """Get the true Windows path for Desktop, Documents, Downloads, Pictures (handles OneDrive redirection)."""
+    name_lower = name.lower().strip()
+    home = Path.home()
+
+    if "desktop" in name_lower:
+        for p in [home / "OneDrive" / "Desktop", home / "Desktop"]:
+            if p.exists():
+                return p
+        d = home / "OneDrive" / "Desktop"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    if "document" in name_lower:
+        for p in [home / "OneDrive" / "Documents", home / "Documents"]:
+            if p.exists():
+                return p
+        return home / "Documents"
+
+    if "download" in name_lower:
+        for p in [home / "Downloads", home / "OneDrive" / "Downloads"]:
+            if p.exists():
+                return p
+        return home / "Downloads"
+
+    if "picture" in name_lower or "photo" in name_lower:
+        for p in [home / "OneDrive" / "Pictures", home / "Pictures"]:
+            if p.exists():
+                return p
+        return home / "Pictures"
+
+    return home
+
+
 class DesktopAutomation:
     """Full Windows desktop control — apps, files, keyboard, mouse, shell."""
 
@@ -433,6 +467,10 @@ class DesktopAutomation:
             "json": json,
             "shutil": shutil,
             "pyautogui": pyautogui,
+            "get_system_path": get_system_path,
+            "DESKTOP_DIR": get_system_path("desktop"),
+            "DOCUMENTS_DIR": get_system_path("documents"),
+            "DOWNLOADS_DIR": get_system_path("downloads"),
         }
 
         try:
