@@ -9,7 +9,7 @@ export default function SettingsView() {
   const [showKey, setShowKey] = useState(false)
   const [localKey, setLocalKey] = useState(apiKey)
   const [saved, setSaved] = useState(false)
-  const [model, setModel] = useState('gemini-2.0-flash')
+  const [model, setModel] = useState('gemini-3.6-flash')
   const [fallback, setFallback] = useState('ollama')
   const [confirmDelete, setConfirmDelete] = useState(true)
   const [noAutoPassword, setNoAutoPassword] = useState(true)
@@ -27,10 +27,40 @@ export default function SettingsView() {
     }
   }, [setApiKey])
 
+  const wsSendMessage = useAppStore((s) => s.wsSendMessage)
+
   const handleSave = async () => {
+    let savedViaIPC = false
+
+    // Try IPC first (Electron)
     if (window.electronAPI) {
-      await window.electronAPI.saveSettings(localKey)
+      try {
+        const res = await window.electronAPI.saveSettings(localKey)
+        if (res?.status === 'success') savedViaIPC = true
+      } catch (err) {
+        console.warn('IPC save failed, trying WebSocket fallback:', err)
+      }
     }
+
+    // Fallback: send via WebSocket
+    if (!savedViaIPC && wsSendMessage) {
+      wsSendMessage('settings:update', { apiKey: localKey })
+    }
+
+    // Also try direct REST call as last resort
+    if (!savedViaIPC) {
+      try {
+        await fetch('http://127.0.0.1:8765/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ apiKey: localKey }),
+        })
+        savedViaIPC = true
+      } catch (err) {
+        console.error('Direct REST save also failed:', err)
+      }
+    }
+
     setApiKey(localKey)
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
@@ -81,8 +111,9 @@ export default function SettingsView() {
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
               >
-                <option value="gemini-2.0-flash">Gemini 2.0 Flash (Recommended)</option>
-                <option value="gemini-1.5-pro">Gemini 1.5 Pro (Complex Tasks)</option>
+                <option value="gemini-3.6-flash">Gemini 3.6 Flash (Recommended)</option>
+                <option value="gemini-3.6-pro">Gemini 3.6 Pro (Complex Tasks)</option>
+                <option value="gemini-flash-latest">Gemini Flash (Latest)</option>
               </select>
             </div>
 
