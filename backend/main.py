@@ -107,6 +107,18 @@ def save_all_settings(payload: AllSettingsPayload):
     set_setting("ask_before_email", payload.ask_before_email)
     return {"status": "success"}
 
+@app.get("/api/screen/live")
+async def get_live_screen():
+    """Return a live screenshot and foreground app info for the LiveView tab."""
+    from backend.context.screen_context import ScreenContext
+    ctx = ScreenContext()
+    context = await ctx.get_context(include_screenshot=True)
+    return {
+        "foreground_app": context.get("friendly_name", "Desktop"),
+        "window_title": context.get("window_title", ""),
+        "screenshot_b64": context.get("screenshot_b64", ""),
+    }
+
 # --- WebSocket Manager ---
 class ConnectionManager:
     def __init__(self):
@@ -168,6 +180,7 @@ async def run_task(command: str, websocket: WebSocket):
         from backend.planner.task_planner import TaskPlanner
         from backend.automation.browser import BrowserAutomation
         from backend.executor.action_executor import ActionExecutor
+        from backend.context.screen_context import ScreenContext
 
         # Fetch recent chat context for conversational memory
         history_rows = get_messages()
@@ -177,18 +190,24 @@ async def run_task(command: str, websocket: WebSocket):
             for row in history_rows[:-1]
         ][-8:]
 
+        # Capture live desktop context (what app is the user in right now?)
+        screen_ctx = ScreenContext()
+        screen_context = await screen_ctx.get_context(include_screenshot=False)
+        active_app = screen_context.get("friendly_name", "Desktop")
+        window_title = screen_context.get("window_title", "")
+
         provider = get_provider()
         planner = TaskPlanner(provider)
 
-        # Notify frontend: Thinking stage 1 (Context analysis)
+        # Notify frontend: Thinking stage 1 (Context + app detection)
         await send(create_envelope("task:thinking", {
             "taskId": task_id,
             "stage": "analyzing",
-            "text": "Reviewing command & conversational memory...",
+            "text": f"Detected active app: {active_app} — Reviewing command & memory...",
         }))
 
         # 3. Plan + Launch browser IN PARALLEL (speed rule #5)
-        log_action(task_id, "info", f"Planning task: '{command}'")
+        log_action(task_id, "info", f"Planning task: '{command}' (active app: {active_app} — {window_title})")
         browser = get_active_browser()
 
         # Notify frontend: Thinking stage 2 (Planning across tools)
@@ -198,7 +217,7 @@ async def run_task(command: str, websocket: WebSocket):
             "text": "Synthesizing execution plan across 38 tools...",
         }))
 
-        plan_task = asyncio.create_task(planner.plan(command, history=history))
+        plan_task = asyncio.create_task(planner.plan(command, history=history, screen_context=screen_context))
         browser_task = asyncio.create_task(browser.launch())
 
         plan = await plan_task

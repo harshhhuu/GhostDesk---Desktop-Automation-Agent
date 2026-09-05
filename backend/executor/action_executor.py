@@ -164,6 +164,7 @@ class ActionExecutor:
             "desktop_type": self._tool_desktop_type,
             "desktop_hotkey": self._tool_desktop_hotkey,
             "desktop_screenshot": self._tool_desktop_screenshot,
+            "draw_shape": self._tool_draw_shape,
         }
 
         # File & System tools
@@ -323,6 +324,14 @@ class ActionExecutor:
     async def _tool_desktop_screenshot(self, _args: Dict[str, Any]) -> str:
         b64 = await self._get_desktop().take_screenshot()
         return f"Desktop screenshot captured ({len(b64)} chars)"
+
+    async def _tool_draw_shape(self, args: Dict[str, Any]) -> str:
+        shape = args.get("shape", "circle")
+        color = args.get("color", "black")
+        size = args.get("size", 100)
+        x = args.get("x", 0)
+        y = args.get("y", 0)
+        return await self._get_desktop().draw_shape(shape=shape, x=x, y=y, size=size, color=color)
 
     # --- File Tool Implementations ---
 

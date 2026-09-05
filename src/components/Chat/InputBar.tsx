@@ -1,7 +1,17 @@
-import { useState, useRef, useCallback } from 'react'
+import { useState, useRef, useCallback, useEffect } from 'react'
 import { SendHorizonal, Sparkles, Square } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
 import './Chat.css'
+
+// Extend Window for Electron API typing
+declare global {
+  interface Window {
+    electronAPI?: {
+      onFocusInput?: (callback: () => void) => () => void
+      [key: string]: unknown
+    }
+  }
+}
 
 export default function InputBar() {
   const [input, setInput] = useState('')
@@ -10,6 +20,16 @@ export default function InputBar() {
   const isTaskRunning = useAppStore((s) => s.isTaskRunning)
   const isThinking = useAppStore((s) => s.isThinking)
   const thinkingText = useAppStore((s) => s.thinkingText)
+
+  // Listen for focus-input IPC from global hotkey (Ctrl+Shift+G)
+  useEffect(() => {
+    if (window.electronAPI?.onFocusInput) {
+      const cleanup = window.electronAPI.onFocusInput(() => {
+        inputRef.current?.focus()
+      })
+      return cleanup
+    }
+  }, [])
 
   const handleSend = useCallback(() => {
     const text = input.trim()

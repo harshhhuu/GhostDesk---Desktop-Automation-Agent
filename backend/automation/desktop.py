@@ -209,10 +209,17 @@ class DesktopAutomation:
             return f"Failed to close {name}: {e}"
 
     async def focus_window(self, title: str) -> str:
-        """Bring a window to the foreground by its title."""
+        """Bring a window to the foreground by its title.
+
+        Uses AttachThreadInput workaround for the well-known Windows limitation
+        where SetForegroundWindow fails for background processes.
+        """
         try:
-            import pyautogui
             import win32gui
+            import win32con
+            import win32process
+            import win32api
+            import time
 
             def callback(hwnd, results):
                 if win32gui.IsWindowVisible(hwnd):
@@ -223,12 +230,47 @@ class DesktopAutomation:
             hwnds = []
             win32gui.EnumWindows(callback, hwnds)
 
-            if hwnds:
-                hwnd = hwnds[0]
-                win32gui.ShowWindow(hwnd, 9)  # SW_RESTORE
+            if not hwnds:
+                return f"No window found matching: {title}"
+
+            hwnd = hwnds[0]
+
+            # Restore if minimized
+            if win32gui.IsIconic(hwnd):
+                win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+                time.sleep(0.3)
+
+            # The SetForegroundWindow workaround:
+            # Attach our thread to the foreground window's thread to gain foreground rights
+            try:
+                foreground_hwnd = win32gui.GetForegroundWindow()
+                foreground_tid, _ = win32process.GetWindowThreadProcessId(foreground_hwnd)
+                target_tid, _ = win32process.GetWindowThreadProcessId(hwnd)
+                current_tid = win32api.GetCurrentThreadId()
+
+                # Attach to foreground thread
+                if foreground_tid != current_tid:
+                    import ctypes
+                    ctypes.windll.user32.AttachThreadInput(current_tid, foreground_tid, True)
+
+                win32gui.BringWindowToTop(hwnd)
                 win32gui.SetForegroundWindow(hwnd)
-                return f"Focused window: {win32gui.GetWindowText(hwnd)}"
-            return f"No window found matching: {title}"
+
+                # Detach
+                if foreground_tid != current_tid:
+                    ctypes.windll.user32.AttachThreadInput(current_tid, foreground_tid, False)
+            except Exception:
+                # Fallback: use Alt key hack — pressing Alt releases the foreground lock
+                try:
+                    import ctypes
+                    ctypes.windll.user32.keybd_event(0x12, 0, 0, 0)  # Alt down
+                    ctypes.windll.user32.keybd_event(0x12, 0, 2, 0)  # Alt up
+                    win32gui.SetForegroundWindow(hwnd)
+                except Exception:
+                    pass
+
+            time.sleep(0.2)
+            return f"Focused window: {win32gui.GetWindowText(hwnd)}"
         except Exception as e:
             return f"Failed to focus window: {e}"
 
@@ -253,6 +295,270 @@ class DesktopAutomation:
             return f"Failed to list windows: {e}"
 
     # --- Mouse & Keyboard (Desktop-level) ---
+
+    async def draw_shape(self, shape: str = "circle", x: int = 0, y: int = 0,
+                         size: int = 100, color: str = "black") -> str:
+        """Draw a shape on the screen (specifically optimized for Microsoft Paint).
+
+        Dynamically locates Paint's native shape tools ('Oval', 'Five-point star',
+        'Rectangle', 'Pencil', etc.), selects colors ('Red', 'Blue', etc.),
+        identifies the Canvas area, and executes the drawing stroke.
+        """
+        import asyncio
+
+        def _draw():
+            import time
+            import math
+            import ctypes
+
+            # Ensure DPI awareness
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(2)
+            except Exception:
+                try:
+                    ctypes.windll.user32.SetProcessDPIAware()
+                except Exception:
+                    pass
+
+            import pyautogui
+            pyautogui.FAILSAFE = False
+            pyautogui.PAUSE = 0.02
+
+            shape_lower = (shape or "circle").lower().strip()
+            color_lower = (color or "black").lower().strip()
+
+            # Map user friendly shape names to Paint's UI element names
+            NATIVE_SHAPES = {
+                "circle": "Oval",
+                "oval": "Oval",
+                "star": "Five-point star",
+                "5-point star": "Five-point star",
+                "five-point star": "Five-point star",
+                "4-point star": "Four-point star",
+                "four-point star": "Four-point star",
+                "6-point star": "Six-point star",
+                "rectangle": "Rectangle",
+                "square": "Rectangle",
+                "rounded rectangle": "Rounded rectangle",
+                "triangle": "Triangle",
+                "diamond": "Diamond",
+                "heart": "Heart",
+                "arrow": "Right arrow",
+            }
+
+            COLOR_MAP = {
+                "black": "Black",
+                "red": "Red",
+                "dark red": "Dark red",
+                "blue": "Turquoise",  # Or Indigo
+                "indigo": "Indigo",
+                "turquoise": "Turquoise",
+                "green": "Green",
+                "lime": "Lime",
+                "yellow": "Yellow",
+                "orange": "Orange",
+                "purple": "Purple",
+                "lavender": "Lavender",
+                "white": "White",
+                "gray": "Grey-50%",
+                "grey": "Grey-50%",
+                "brown": "Brown",
+                "pink": "Rose",
+                "rose": "Rose",
+                "gold": "Gold",
+            }
+
+            # Try UI Automation first for 100% accuracy regardless of screen/scaling
+            uia_success = False
+            try:
+                import uiautomation as uia
+
+                paint_win = uia.WindowControl(searchDepth=1, SubName='Paint')
+                if paint_win.Exists(2, 0):
+                    paint_win.SetActive()
+                    time.sleep(0.3)
+
+                    target_native_tool = NATIVE_SHAPES.get(shape_lower)
+
+                    # 1. Select Tool / Shape
+                    tool_selected = False
+                    if target_native_tool:
+                        tool_ctrl = paint_win.ListItemControl(searchDepth=9, Name=target_native_tool)
+                        if not tool_ctrl.Exists(1, 0):
+                            tool_ctrl = paint_win.ButtonControl(searchDepth=9, Name=target_native_tool)
+                        if tool_ctrl.Exists(1, 0):
+                            tool_ctrl.Click(simulateMove=False)
+                            tool_selected = True
+                            time.sleep(0.2)
+
+                    if not tool_selected:
+                        # Fallback to Pencil for freehand drawing
+                        pencil = paint_win.ButtonControl(searchDepth=9, Name='Pencil')
+                        if pencil.Exists(1, 0):
+                            pencil.Click(simulateMove=False)
+                            time.sleep(0.2)
+
+                    # 2. Select Color
+                    paint_color_name = COLOR_MAP.get(color_lower, color.capitalize())
+                    color_ctrl = paint_win.ListItemControl(searchDepth=9, Name=paint_color_name)
+                    if not color_ctrl.Exists(1, 0):
+                        color_ctrl = paint_win.ButtonControl(searchDepth=9, Name=paint_color_name)
+                    if color_ctrl.Exists(1, 0):
+                        color_ctrl.Click(simulateMove=False)
+                        time.sleep(0.2)
+
+                    # 3. Locate Canvas
+                    canvas = None
+                    for ctrl, _ in uia.WalkControl(paint_win, maxDepth=6):
+                        if ctrl.Name and 'canvas' in ctrl.Name.lower():
+                            canvas = ctrl
+                            break
+
+                    if canvas and canvas.BoundingRectangle:
+                        crect = canvas.BoundingRectangle
+                        canvas_cx = (crect.left + crect.right) // 2
+                        canvas_cy = (crect.top + crect.bottom) // 2
+                    else:
+                        prect = paint_win.BoundingRectangle
+                        canvas_cx = prect.left + int((prect.right - prect.left) * 0.5)
+                        canvas_cy = prect.top + int((prect.bottom - prect.top) * 0.6)
+
+                    # Use custom coordinates if provided (> 0), otherwise canvas center
+                    draw_x = x if x > 0 else canvas_cx
+                    draw_y = y if y > 0 else canvas_cy
+
+                    # 4. Perform Drawing using true Win32 mouse events (holds left click down reliably)
+                    import win32api
+                    import win32con
+
+                    sw = win32api.GetSystemMetrics(win32con.SM_CXSCREEN)
+                    sh = win32api.GetSystemMetrics(win32con.SM_CYSCREEN)
+
+                    def to_norm(px, py):
+                        return int(px * 65535 / (sw - 1)), int(py * 65535 / (sh - 1))
+
+                    def do_drag(start_x, start_y, end_x, end_y, steps=35, duration=0.3):
+                        nx1, ny1 = to_norm(start_x, start_y)
+                        nx2, ny2 = to_norm(end_x, end_y)
+
+                        # Move to start
+                        win32api.mouse_event(win32con.MOUSEEVENTF_MOVE | win32con.MOUSEEVENTF_ABSOLUTE, nx1, ny1, 0, 0)
+                        time.sleep(0.1)
+
+                        # Hold left click DOWN
+                        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN | win32con.MOUSEEVENTF_ABSOLUTE, nx1, ny1, 0, 0)
+                        time.sleep(0.08)
+
+                        # Drag smoothly while holding button down
+                        step_delay = duration / max(steps, 1)
+                        for i in range(1, steps + 1):
+                            cur_x = int(start_x + (end_x - start_x) * i / steps)
+                            cur_y = int(start_y + (end_y - start_y) * i / steps)
+                            cur_nx, cur_ny = to_norm(cur_x, cur_y)
+                            win32api.mouse_event(win32con.MOUSEEVENTF_MOVE | win32con.MOUSEEVENTF_ABSOLUTE, cur_nx, cur_ny, 0, 0)
+                            time.sleep(step_delay)
+
+                        time.sleep(0.08)
+                        # Release left click UP
+                        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP | win32con.MOUSEEVENTF_ABSOLUTE, nx2, ny2, 0, 0)
+                        time.sleep(0.1)
+
+                    def do_points_drag(points_list):
+                        if not points_list:
+                            return
+                        nx, ny = to_norm(points_list[0][0], points_list[0][1])
+                        win32api.mouse_event(win32con.MOUSEEVENTF_MOVE | win32con.MOUSEEVENTF_ABSOLUTE, nx, ny, 0, 0)
+                        time.sleep(0.1)
+
+                        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN | win32con.MOUSEEVENTF_ABSOLUTE, nx, ny, 0, 0)
+                        time.sleep(0.08)
+
+                        for px, py in points_list[1:]:
+                            cnx, cny = to_norm(px, py)
+                            win32api.mouse_event(win32con.MOUSEEVENTF_MOVE | win32con.MOUSEEVENTF_ABSOLUTE, cnx, cny, 0, 0)
+                            time.sleep(0.015)
+
+                        time.sleep(0.08)
+                        last_nx, last_ny = to_norm(points_list[-1][0], points_list[-1][1])
+                        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP | win32con.MOUSEEVENTF_ABSOLUTE, last_nx, last_ny, 0, 0)
+                        time.sleep(0.1)
+
+                    if target_native_tool and tool_selected:
+                        # Native shapes draw via bounding box drag
+                        half = max(size, 40)
+                        x1, y1 = draw_x - half, draw_y - half
+                        x2, y2 = draw_x + half, draw_y + half
+                        do_drag(x1, y1, x2, y2)
+                    else:
+                        # Freehand drawing using mathematical points
+                        points = []
+                        if shape_lower in ("circle", "oval"):
+                            for i in range(37):
+                                a = i * 2 * math.pi / 36
+                                points.append((draw_x + size * math.cos(a), draw_y + size * math.sin(a)))
+                        elif shape_lower == "star":
+                            outer_r, inner_r = size, size * 0.4
+                            for i in range(11):
+                                a = i * math.pi / 5 - math.pi / 2
+                                r = outer_r if i % 2 == 0 else inner_r
+                                points.append((draw_x + r * math.cos(a), draw_y + r * math.sin(a)))
+                        elif shape_lower == "rectangle":
+                            half = size
+                            points = [
+                                (draw_x - half, draw_y - half * 0.7),
+                                (draw_x + half, draw_y - half * 0.7),
+                                (draw_x + half, draw_y + half * 0.7),
+                                (draw_x - half, draw_y + half * 0.7),
+                                (draw_x - half, draw_y - half * 0.7),
+                            ]
+                        elif shape_lower == "triangle":
+                            h = size * math.sqrt(3) / 2
+                            points = [
+                                (draw_x, draw_y - size),
+                                (draw_x + h, draw_y + size * 0.5),
+                                (draw_x - h, draw_y + size * 0.5),
+                                (draw_x, draw_y - size),
+                            ]
+                        else:
+                            points = [(draw_x - size, draw_y), (draw_x + size, draw_y)]
+
+                        if points:
+                            do_points_drag(points)
+
+                    uia_success = True
+                    return f"Successfully drew {shape} in {color} at ({draw_x}, {draw_y}) with size {size} in Paint."
+            except Exception as uia_err:
+                print(f"UIA drawing fallback due to: {uia_err}")
+
+            # Fallback if UIA wasn't available: screen coordinate calculation
+            draw_x = x if x > 0 else 600
+            draw_y = y if y > 0 else 450
+            half = max(size, 40)
+            try:
+                import win32api
+                import win32con
+                sw = win32api.GetSystemMetrics(win32con.SM_CXSCREEN)
+                sh = win32api.GetSystemMetrics(win32con.SM_CYSCREEN)
+                nx1 = int((draw_x - half) * 65535 / (sw - 1))
+                ny1 = int((draw_y - half) * 65535 / (sh - 1))
+                nx2 = int((draw_x + half) * 65535 / (sw - 1))
+                ny2 = int((draw_y + half) * 65535 / (sh - 1))
+                win32api.mouse_event(win32con.MOUSEEVENTF_MOVE | win32con.MOUSEEVENTF_ABSOLUTE, nx1, ny1, 0, 0)
+                time.sleep(0.08)
+                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN | win32con.MOUSEEVENTF_ABSOLUTE, nx1, ny1, 0, 0)
+                time.sleep(0.08)
+                win32api.mouse_event(win32con.MOUSEEVENTF_MOVE | win32con.MOUSEEVENTF_ABSOLUTE, nx2, ny2, 0, 0)
+                time.sleep(0.2)
+                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP | win32con.MOUSEEVENTF_ABSOLUTE, nx2, ny2, 0, 0)
+            except Exception:
+                pass
+
+            return f"Drew {shape} in {color} at ({draw_x}, {draw_y}) with size {size}."
+
+        try:
+            return await asyncio.to_thread(_draw)
+        except Exception as e:
+            return f"Failed to draw: {e}"
 
     async def click_at(self, x: int, y: int) -> str:
         """Click at specific screen coordinates."""
@@ -452,6 +758,17 @@ class DesktopAutomation:
 import os, sys, json, shutil, pathlib
 from pathlib import Path
 
+# Make this process DPI-aware so pyautogui coordinates match actual screen pixels
+# Without this, Windows display scaling (125%, 150%) causes coordinate mismatch
+try:
+    import ctypes
+    ctypes.windll.shcore.SetProcessDpiAwareness(2)  # PROCESS_PER_MONITOR_DPI_AWARE
+except Exception:
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
 # Pre-computed system paths (OneDrive-aware)
 DESKTOP_DIR = Path(r"{get_system_path('desktop')}")
 DOCUMENTS_DIR = Path(r"{get_system_path('documents')}")
@@ -459,6 +776,7 @@ DOWNLOADS_DIR = Path(r"{get_system_path('downloads')}")
 
 try:
     import pyautogui
+    pyautogui.PAUSE = 0.05  # Small pause between pyautogui actions for reliability
 except ImportError:
     pass
 

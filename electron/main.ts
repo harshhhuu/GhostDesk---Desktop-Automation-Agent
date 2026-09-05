@@ -92,11 +92,14 @@ app.whenReady().then(() => {
   
   createWindow()
 
-  // Register global hotkey
+  // Register global hotkey — brings GhostDesk up and focuses the input bar
   globalShortcut.register('CommandOrControl+Shift+G', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
       mainWindow.focus()
+      // Tell the renderer to auto-focus the input bar for instant typing
+      mainWindow.webContents.send('focus-input')
     }
   })
 

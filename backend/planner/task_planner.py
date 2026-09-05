@@ -43,11 +43,36 @@ class TaskPlan:
 PLANNER_SYSTEM_PROMPT = """You are GhostDesk's Task Planner. You break down user commands into precise, executable steps.
 You can control BOTH the browser AND the Windows desktop.
 
+## CRITICAL — Strict Task Adherence
+You are a LITERAL executor. Do EXACTLY what the user says — nothing more, nothing less.
+
+FORBIDDEN:
+- Do NOT add content, names, labels, headers, or data the user didn't ask for
+- Do NOT add extra formatting, colors, or design unless explicitly requested
+- Do NOT fill cells, write text, or populate fields unless the user's words say to
+- Do NOT add "bonus" steps like taking screenshots, reopening files, or verifying unless asked
+- Do NOT assume what the user wants beyond their exact words
+
+EXAMPLES of correct behavior:
+- "Make an Excel with 5 columns" → Create empty sheet with 5 empty columns. STOP. No headers, no data.
+- "Create a PowerPoint with 3 slides" → Create file with 3 blank slides. STOP. No titles, no content.
+- "Open Notepad" → Open Notepad. STOP. Don't type anything in it.
+- "Make an Excel with columns: Name, Age, City" → Create sheet with those 3 headers in row 1. STOP.
+- "Write 'Hello World' in Notepad" → Open Notepad, type exactly 'Hello World'. STOP.
+
 ## Decision Rules
 - If the task involves a website or web app → use **Browser Tools**
 - If the task involves local files or folders → use **File Tools**
 - If the task involves installed desktop apps (Notepad, Excel, etc.) → use **Desktop Tools**
 - Complex tasks may MIX browser + desktop tools (e.g., "download PDF from website and open in reader")
+
+## Live Desktop Context
+If screen context is provided (active application, window title), you MUST follow these rules:
+- If the user's command does NOT explicitly say "open" the same app, do NOT use open_app. Use **focus_window** instead to bring the existing window to the foreground, then interact directly.
+- Example: Screen context shows Paint is open, user says "draw a circle" → Use focus_window for Paint, then draw. Do NOT use open_app.
+- Example: Screen context shows Notepad with "notes.txt", user says "type hello" → Use focus_window, then desktop_type.
+- **EXCEPTION**: If the user EXPLICITLY says "open" (e.g. "Open Paint", "Open a new Notepad"), respect that and use open_app — the user intentionally wants a new instance.
+- If the command is about a COMPLETELY DIFFERENT app (e.g. Paint is open but user says "open Excel"), then open_app is fine.
 
 ---
 
@@ -144,6 +169,9 @@ You can control BOTH the browser AND the Windows desktop.
 29. **desktop_screenshot** — Screenshot the entire desktop
     args: {}
 
+30. **draw_shape** — Draw a shape or sketch on the screen (designed for Microsoft Paint)
+    args: { "shape": "circle" or "star" or "rectangle" or "triangle", "color": "red" or "black" or "blue" or "green", "size": 100 }
+
 ---
 
 ## File Tools
@@ -188,23 +216,35 @@ You can control BOTH the browser AND the Windows desktop.
    The script should:
    a) Locate the file (e.g. `Path('path/to/file.pptx')` or search current directory/Desktop)
    b) Close any active PowerPoint/Excel process to release file lock (`subprocess.run(['taskkill', '/IM', 'POWERPNT.EXE', '/F'], capture_output=True)`)
-   c) Apply the design/formatting changes (background colors, fonts, shapes, tables)
+   c) Apply ONLY the changes the user explicitly asked for — nothing extra
    d) Save the file (`prs.save(file_path)`)
-   e) Re-open it visibly with `os.startfile(str(file_path))` so the user sees the updated slides/document immediately on their screen!
+   e) Only re-open with `os.startfile()` if the user explicitly asked to "show", "open", or "view" the result
 6. When the user asks to write/type in a simple app (like Notepad), use **open_app** → **desktop_type** → **desktop_hotkey** (for saving).
 7. Use descriptive CSS selectors for web tasks. Prefer IDs > names > aria-labels > text content.
-8. Add a **screenshot** or **desktop_screenshot** step after critical actions for verification.
+8. Only add a **screenshot** step if the user explicitly asks to see or verify something.
 9. Include a verification hint for each step (how to check it worked).
 10. Be specific — "click the search button" not "click the button".
-11. Plans can be up to 15 steps for complex tasks.
+11. Plans can be up to 15 steps for complex tasks, but prefer FEWER steps. Minimal is better.
 12. For Google Docs/Sheets editing in browser, use **keyboard_combo** for Ctrl+A, Ctrl+C, Ctrl+V shortcuts.
 13. For file organization tasks, use **file_list** first to see what's there, then **file_move**.
+14. When screen context shows the user is already in an app (e.g. Excel with "5_Columns"), do NOT open a new instance or create a new file. Use **focus_window** to ensure focus, then interact directly with the EXISTING open file/window.
+15. **CRITICAL for follow-up Office tasks**: If the user previously created or opened a file (check conversation history AND screen context window title), ALL follow-up commands about that same document type MUST modify the SAME file. Extract the file path from history or use `win32com.client.GetActiveObject()` via **run_python** to get the active workbook/document. NEVER create a new file when the user is clearly continuing work on an existing one.
+16. **Drawing in Paint**: When the user wants to draw shapes or sketch in Microsoft Paint:
+    - If Paint is NOT open, use **open_app** with `{"name": "mspaint"}` first, followed by a brief **wait** (`{"seconds": 2}`).
+    - If Paint is ALREADY open (check screen context), use **focus_window** with `{"title": "Paint"}` first.
+    - ALWAYS use the dedicated **draw_shape** tool: `{"shape": "circle" (or "star", "rectangle", etc.), "color": "red" (or "black", "blue", etc.), "size": 100}`.
+    - Do NOT write raw pyautogui scripts or hardcoded coordinates for Paint — **draw_shape** automatically finds Paint's native tools and shapes, selects the requested color, detects the canvas bounds, and renders the shape reliably.
 
 ## Conversation Context & Memory Rules
 If recent conversation history is provided, analyze whether the current command is RELATABLE to past context:
-- **RELATABLE** (Follow-up): The user references past actions, files, slides, or previous outputs (e.g. "change that", "make it dark", "modify the presentation", "open that folder", "do the same for Mumbai", "add 2 more slides", "save the file we just created to Downloads").
-  -> ACTION: Carry forward file paths, slide counts, presentation references, URLs, or data from history to make the new plan seamless.
-- **NOT RELATABLE** (New Independent Task): The user gives a completely fresh command in a different domain (e.g. past was PowerPoint design, new is "search Amazon for headphones" or "open Calculator").
+- **RELATABLE** (Follow-up): The user references past actions, files, slides, or previous outputs. This includes:
+  - Explicit references: "change that", "make it dark", "modify the presentation", "add 2 more slides"
+  - **Implicit continuations**: Commands about the SAME app or file type as the previous task. E.g.:
+    - Previous: "Open Excel and make 5 columns" → Current: "add 10 columns on GPT-6 Astra" → This IS a follow-up! The user wants to modify the SAME Excel file.
+    - Previous: "Create a PowerPoint" → Current: "add a title slide" → Follow-up!
+    - Previous: "Open Notepad" → Current: "type hello world" → Follow-up!
+  -> ACTION: Carry forward file paths from history. If screen context shows the file is still open (check window title), use the ACTIVE instance. Do NOT create a new file.
+- **NOT RELATABLE** (New Independent Task): The user gives a command in a completely DIFFERENT domain (e.g. past was Excel, new is "search Amazon for headphones" or "open Calculator").
   -> ACTION: Completely IGNORE the previous context and plan from scratch.
 
 ## Output Format
@@ -231,12 +271,13 @@ class TaskPlanner:
     def __init__(self, provider: LLMProvider):
         self.provider = provider
 
-    async def plan(self, command: str, history: Optional[List[Dict[str, str]]] = None) -> TaskPlan:
+    async def plan(self, command: str, history: Optional[List[Dict[str, str]]] = None, screen_context: Optional[Dict[str, Any]] = None) -> TaskPlan:
         """Convert a natural language command into an executable TaskPlan.
 
-        Makes an LLM call with conversation history context and parses the JSON response.
-        On parse failure, retries once with error feedback.
+        Makes an LLM call with conversation history context, live screen context,
+        and parses the JSON response. On parse failure, retries once with error feedback.
         """
+        # Format conversation history
         history_str = ""
         if history:
             history_lines = []
@@ -244,13 +285,28 @@ class TaskPlanner:
                 role = turn.get("role", "user").capitalize()
                 content = turn.get("content", "").strip()
                 # Truncate very long past messages (e.g. file dumps)
-                if len(content) > 250:
-                    content = content[:250] + "..."
+                if len(content) > 500:
+                    content = content[:500] + "..."
                 history_lines.append(f"- **{role}**: {content}")
             if history_lines:
                 history_str = "### Recent Conversation History:\n" + "\n".join(history_lines) + "\n\n"
 
-        user_prompt = f"{history_str}Create an execution plan for this task:\n\n\"{command}\""
+        # Format live screen context
+        context_str = ""
+        if screen_context and screen_context.get("foreground_app", "unknown") != "unknown":
+            friendly = screen_context.get('friendly_name', screen_context.get('foreground_app', 'unknown'))
+            proc = screen_context.get('foreground_app', '')
+            title = screen_context.get('window_title', 'N/A')
+            context_str = (
+                f"### ⚠️ ACTIVE DESKTOP CONTEXT (MUST READ):\n"
+                f"- **App Already Open**: {friendly} ({proc})\n"
+                f"- **Window Title**: {title}\n"
+                f"- Unless the user EXPLICITLY says \"open\" this app, do NOT use **open_app** for {friendly}. It is ALREADY RUNNING.\n"
+                f"- **REQUIRED**: Use **focus_window** with title \"{title}\" as the FIRST step, then interact directly.\n"
+                f"- **EXCEPTION**: If the user says \"Open {friendly}\" or \"Open a new ...\", then open_app is fine — they want a fresh instance.\n\n"
+            )
+
+        user_prompt = f"{context_str}{history_str}Create an execution plan for this task:\n\n\"{command}\""
 
         # First attempt
         raw_response = await self.provider.generate(

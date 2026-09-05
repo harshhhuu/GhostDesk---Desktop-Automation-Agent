@@ -22,6 +22,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Settings operations
   saveSettings: (apiKey: string) => ipcRenderer.invoke('settings:save', apiKey),
-  loadSettings: () => ipcRenderer.invoke('settings:load')
+  loadSettings: () => ipcRenderer.invoke('settings:load'),
+
+  // Focus input bar (triggered by global hotkey Ctrl+Shift+G)
+  onFocusInput: (callback: () => void) => {
+    ipcRenderer.on('focus-input', () => callback())
+    return () => ipcRenderer.removeAllListeners('focus-input')
+  }
 })
 
