@@ -165,6 +165,7 @@ class ActionExecutor:
             "desktop_hotkey": self._tool_desktop_hotkey,
             "desktop_screenshot": self._tool_desktop_screenshot,
             "draw_shape": self._tool_draw_shape,
+            "fill_color": self._tool_fill_color,
         }
 
         # File & System tools
@@ -331,7 +332,17 @@ class ActionExecutor:
         size = args.get("size", 100)
         x = args.get("x", 0)
         y = args.get("y", 0)
-        return await self._get_desktop().draw_shape(shape=shape, x=x, y=y, size=size, color=color)
+        position = args.get("position", "")
+        return await self._get_desktop().draw_shape(shape=shape, x=x, y=y, size=size, color=color, position=position)
+
+    async def _tool_fill_color(self, args: Dict[str, Any]) -> str:
+        target = args.get("target", "house")
+        color = args.get("color", "auto")
+        part = args.get("part", "all")
+        x = args.get("x", 0)
+        y = args.get("y", 0)
+        position = args.get("position", "")
+        return await self._get_desktop().fill_color(target=target, color=color, part=part, x=x, y=y, position=position)
 
     # --- File Tool Implementations ---
 

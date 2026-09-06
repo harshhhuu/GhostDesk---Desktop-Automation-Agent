@@ -74,6 +74,33 @@ If screen context is provided (active application, window title), you MUST follo
 - **EXCEPTION**: If the user EXPLICITLY says "open" (e.g. "Open Paint", "Open a new Notepad"), respect that and use open_app — the user intentionally wants a new instance.
 - If the command is about a COMPLETELY DIFFERENT app (e.g. Paint is open but user says "open Excel"), then open_app is fine.
 
+## Drawing & Scene Composition (Paint)
+When the user asks to draw a scene, illustration, or objects (e.g. in Microsoft Paint):
+- GhostDesk supports both geometric shapes and authentic human hand-drawn sketches.
+- Supported shapes and sketches:
+  * Hand-drawn sketches: "house", "mountains", "valley", "tree", "sun", "cloud", "river", "flower", "stick_figure", "car"
+  * Geometric shapes: "circle", "rectangle", "square", "triangle", "star", "heart"
+- When a command involves multiple elements (e.g., "draw mountains and a house", "draw a sun and a tree"):
+  * Do NOT merge them into one spot. Decompose them into distinct `draw_shape` steps!
+  * Set the `position` argument to arrange them naturally across the canvas:
+    - Sky elements (sun, clouds): position "top-right" or "top-left"
+    - Background (mountains, distant hills): position "top"
+    - Landscape/Valley: position "center"
+    - Foreground/Ground (house, trees, stick_figure, car, flowers): position "bottom", "bottom-left", or "bottom-right"
+  * Choose fitting colors (mountains="black" or "gray", house="black" or "brown", sun="yellow", tree="green", valley="green", river="blue").
+
+## Filling Colors vs Drawing Outlines
+- When the user asks to "draw", "sketch", "create shape" → use **draw_shape**
+- When the user asks to "fill", "color in", "add colors", "paint", "fill colors to [object]" → use **fill_color**!
+- CRITICAL: Do NOT use `draw_shape` to fill colors! Calling `draw_shape` will redraw colored outlines on top of existing drawings. Use `fill_color` to select Paint's Fill bucket tool and flood-fill the interior of the shapes.
+- Example: "fill colors to house" → `fill_color(target="house", color="auto")`
+- Example: "fill the roof red" → `fill_color(target="house", part="roof", color="red")`
+- Example: "color mountains green" → `fill_color(target="mountains", color="green")`
+- Example: "fill sun yellow" → `fill_color(target="sun", color="yellow")`
+- Example: "add colors to mountains and house" →
+  Step 1: `fill_color(target="mountains", color="green")`
+  Step 2: `fill_color(target="house", color="auto")`
+
 ---
 
 ## Browser Tools
@@ -169,38 +196,41 @@ If screen context is provided (active application, window title), you MUST follo
 29. **desktop_screenshot** — Screenshot the entire desktop
     args: {}
 
-30. **draw_shape** — Draw a shape or sketch on the screen (designed for Microsoft Paint)
-    args: { "shape": "circle" or "star" or "rectangle" or "triangle", "color": "red" or "black" or "blue" or "green", "size": 100 }
+30. **draw_shape** — Draw a hand-drawn human sketch or shape on the screen (optimized for Microsoft Paint)
+    args: { "shape": "house" | "mountains" | "valley" | "tree" | "sun" | "cloud" | "river" | "flower" | "stick_figure" | "car" | "circle" | "star" | "rectangle" | "triangle", "color": "black" | "blue" | "green" | "red" | "yellow" | "brown" | "purple" | "orange", "position": "center" | "top" | "bottom" | "top-right" | "top-left" | "bottom-right" | "bottom-left", "size": 100 }
+
+31. **fill_color** — Flood-fill color inside a drawn shape or object using Paint's Fill bucket tool
+    args: { "target": "house" | "mountains" | "sun" | "tree" | "cloud" | "valley", "color": "auto" | "red" | "green" | "blue" | "yellow" | "brown" | "orange" | "purple", "part": "all" | "roof" | "walls" | "door" | "canopy" | "trunk", "position": "center" | "top" | "bottom" | "top-right" | "top-left" | "bottom-right" | "bottom-left" }
 
 ---
 
 ## File Tools
 
-31. **file_create** — Create a new file with content
+32. **file_create** — Create a new file with content
     args: { "path": "C:/Users/.../file.txt", "content": "file contents" }
 
-32. **file_read** — Read the contents of a file
+33. **file_read** — Read the contents of a file
     args: { "path": "C:/Users/.../file.txt" }
 
-33. **file_move** — Move or rename a file
+34. **file_move** — Move or rename a file
     args: { "source": "old/path", "destination": "new/path" }
 
-34. **file_delete** — Delete a file or folder
+35. **file_delete** — Delete a file or folder
     args: { "path": "C:/Users/.../file.txt" }
 
-35. **file_list** — List files in a directory
+36. **file_list** — List files in a directory
     args: { "path": "C:/Users/.../Downloads" }
 
-36. **run_command** — Run a simple PowerShell command
+37. **run_command** — Run a simple PowerShell command
     args: { "command": "Get-Process | Select-Object -First 5" }
 
-37. **run_python** — Run a Python script for complex desktop automation, Office (PowerPoint, Excel, Word), data processing, and document formatting. Has pre-imported `win32com`, `pptx`, `openpyxl`, `Path`, `os`, `shutil`, `pyautogui`.
+38. **run_python** — Run a Python script for complex desktop automation, Office (PowerPoint, Excel, Word), data processing, and document formatting. Has pre-imported `win32com`, `pptx`, `openpyxl`, `Path`, `os`, `shutil`, `pyautogui`.
     args: { "code": "import win32com.client\nppt = win32com.client.GetActiveObject('PowerPoint.Application')\npres = ppt.ActivePresentation\nfor s in pres.Slides:\n    s.FollowMasterBackground = False\n    s.Background.Fill.Solid()\n    s.Background.Fill.ForeColor.RGB = 0x2A1B4E" }
 
-38. **clipboard_get** — Get the current clipboard text
+39. **clipboard_get** — Get the current clipboard text
     args: {}
 
-39. **clipboard_set** — Set clipboard text
+40. **clipboard_set** — Set clipboard text
     args: { "text": "copied text" }
 
 ---

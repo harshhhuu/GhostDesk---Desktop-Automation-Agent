@@ -297,12 +297,12 @@ class DesktopAutomation:
     # --- Mouse & Keyboard (Desktop-level) ---
 
     async def draw_shape(self, shape: str = "circle", x: int = 0, y: int = 0,
-                         size: int = 100, color: str = "black") -> str:
-        """Draw a shape on the screen (specifically optimized for Microsoft Paint).
+                         size: int = 100, color: str = "black", position: str = "") -> str:
+        """Draw a hand-drawn sketch or shape on the screen (specifically optimized for Microsoft Paint).
 
-        Dynamically locates Paint's native shape tools ('Oval', 'Five-point star',
-        'Rectangle', 'Pencil', etc.), selects colors ('Red', 'Blue', etc.),
-        identifies the Canvas area, and executes the drawing stroke.
+        Dynamically locates Paint's tools, selects colors, calculates canvas dimensions,
+        and executes smooth, human-like strokes for complex scenes (house, mountains, valley,
+        tree, sun, cloud, etc.) or native Paint shapes (circle, rectangle, star).
         """
         def _draw():
             import time
@@ -324,6 +324,15 @@ class DesktopAutomation:
 
             shape_lower = (shape or "circle").lower().strip()
             color_lower = (color or "black").lower().strip()
+            pos_lower = (position or "").lower().strip()
+
+            # Human sketch detection — these use multi-stroke hand-drawn paths instead of single vector stamps
+            HUMAN_SKETCH_KEYWORDS = (
+                "house", "home", "cottage", "mountain", "peak", "hills",
+                "valley", "sun", "tree", "cloud", "river", "stream",
+                "stick", "person", "human", "flower", "car"
+            )
+            is_human_sketch = any(k in shape_lower for k in HUMAN_SKETCH_KEYWORDS)
 
             # Map user friendly shape names to Paint's UI element names
             NATIVE_SHAPES = {
@@ -348,7 +357,7 @@ class DesktopAutomation:
                 "black": "Black",
                 "red": "Red",
                 "dark red": "Dark red",
-                "blue": "Turquoise",  # Or Indigo
+                "blue": "Turquoise",
                 "indigo": "Indigo",
                 "turquoise": "Turquoise",
                 "green": "Green",
@@ -366,6 +375,278 @@ class DesktopAutomation:
                 "gold": "Gold",
             }
 
+            # Human sketch helpers
+            def smooth_interpolate(p1, p2, steps=6, jitter=1.0):
+                x1, y1 = p1
+                x2, y2 = p2
+                dx = x2 - x1
+                dy = y2 - y1
+                dist = math.hypot(dx, dy)
+                actual_steps = max(int(dist / 4), steps, 2)
+                nx = -dy / dist if dist > 0 else 0
+                ny = dx / dist if dist > 0 else 0
+                bow = (hash((int(x1), int(y1), int(x2), int(y2))) % 7 - 3) * jitter * 0.4
+                pts = []
+                for i in range(actual_steps + 1):
+                    t = i / actual_steps
+                    curve = math.sin(t * math.pi) * bow
+                    px = int(x1 + dx * t + nx * curve)
+                    py = int(y1 + dy * t + ny * curve)
+                    pts.append((px, py))
+                return pts
+
+            def expand_stroke(waypoints, closed=False, jitter=1.0):
+                if len(waypoints) < 2:
+                    return waypoints
+                pts = []
+                wps = list(waypoints)
+                if closed and wps[0] != wps[-1]:
+                    wps.append(wps[0])
+                for i in range(len(wps) - 1):
+                    seg = smooth_interpolate(wps[i], wps[i + 1], jitter=jitter)
+                    if pts:
+                        pts.extend(seg[1:])
+                    else:
+                        pts.extend(seg)
+                return pts
+
+            def generate_human_strokes(sh_name: str, cx: int, cy: int, sz: int, cw: int, ch: int):
+                sh = sh_name.lower().strip()
+
+                # Composite: mountains and house in one scene
+                if ("mountain" in sh and "house" in sh) or ("house" in sh and "mountain" in sh):
+                    m_cy = cy - int(ch * 0.20)
+                    h_cy = cy + int(ch * 0.22)
+                    m_strokes = generate_human_strokes("mountains", cx, m_cy, int(sz * 1.1), cw, ch)
+                    h_strokes = generate_human_strokes("house", cx, h_cy, int(sz * 0.85), cw, ch)
+                    return m_strokes + h_strokes
+
+                if "house" in sh or "home" in sh or "cottage" in sh:
+                    s = max(sz, 70)
+                    w = s * 1.3
+                    h = s * 0.95
+                    x1 = int(cx - w / 2)
+                    x2 = int(cx + w / 2)
+                    y_ground = int(cy + h / 2)
+                    y_eaves = int(cy - h / 2)
+
+                    walls = expand_stroke([(x1, y_ground), (x1, y_eaves), (x2, y_eaves), (x2, y_ground), (x1, y_ground)], closed=True)
+                    ov = s * 0.15
+                    roof_peak_y = int(y_eaves - s * 0.65)
+                    roof = expand_stroke([(x1 - ov, y_eaves), (cx, roof_peak_y), (x2 + ov, y_eaves), (x1 - ov, y_eaves)], closed=True)
+
+                    dw = w * 0.26
+                    dh = h * 0.58
+                    dx1 = int(cx - dw / 2)
+                    dx2 = int(cx + dw / 2)
+                    dy_top = int(y_ground - dh)
+                    door = expand_stroke([(dx1, y_ground), (dx1, dy_top), (dx2, dy_top), (dx2, y_ground)])
+                    knob = [(dx2 - 4, int(dy_top + dh * 0.5)), (dx2 - 2, int(dy_top + dh * 0.5))]
+
+                    ws = s * 0.28
+                    wx_c = int(cx + w * 0.25)
+                    wy_c = int(y_eaves + h * 0.32)
+                    wx1 = int(wx_c - ws / 2)
+                    wx2 = int(wx_c + ws / 2)
+                    wy1 = int(wy_c - ws / 2)
+                    wy2 = int(wy_c + ws / 2)
+                    window_frame = expand_stroke([(wx1, wy1), (wx2, wy1), (wx2, wy2), (wx1, wy2), (wx1, wy1)], closed=True)
+                    window_cross_h = smooth_interpolate((wx1, wy_c), (wx2, wy_c))
+                    window_cross_v = smooth_interpolate((wx_c, wy1), (wx_c, wy2))
+
+                    ch_x1 = int(cx - w * 0.30)
+                    ch_x2 = int(cx - w * 0.18)
+                    ch_top = int(y_eaves - s * 0.55)
+                    chimney = expand_stroke([(ch_x1, y_eaves - int(s * 0.25)), (ch_x1, ch_top), (ch_x2, ch_top), (ch_x2, y_eaves - int(s * 0.40))])
+
+                    smoke = []
+                    sm_x, sm_y = ch_x1 + (ch_x2 - ch_x1) // 2, ch_top - 3
+                    for i in range(25):
+                        t = i / 24
+                        sm_r = 4 + t * 14
+                        sm_a = t * math.pi * 3.5
+                        smoke.append((int(sm_x + sm_r * math.cos(sm_a)), int(sm_y - t * 35)))
+
+                    return [walls, roof, door, knob, window_frame, window_cross_h, window_cross_v, chimney, smoke]
+
+                elif "mountain" in sh or "peak" in sh:
+                    s = max(sz, 100)
+                    span = max(int(cw * 0.75), s * 3)
+                    base_y = int(cy + s * 0.45)
+                    left_x = int(cx - span / 2)
+                    right_x = int(cx + span / 2)
+
+                    peak1_x, peak1_y = int(left_x + span * 0.28), int(cy - s * 0.75)
+                    peak2_x, peak2_y = int(left_x + span * 0.58), int(cy - s * 0.95)
+                    peak3_x, peak3_y = int(left_x + span * 0.85), int(cy - s * 0.60)
+
+                    ridge = expand_stroke([
+                        (left_x, base_y),
+                        (int(left_x + span * 0.12), int(cy - s * 0.15)),
+                        (peak1_x, peak1_y),
+                        (int(left_x + span * 0.42), int(cy + s * 0.10)),
+                        (peak2_x, peak2_y),
+                        (int(left_x + span * 0.72), int(cy - s * 0.10)),
+                        (peak3_x, peak3_y),
+                        (right_x, base_y)
+                    ])
+                    contour1 = expand_stroke([(peak1_x, peak1_y), (int(peak1_x - span * 0.04), int(cy + s * 0.15)), (int(peak1_x - span * 0.08), base_y)])
+                    contour2 = expand_stroke([(peak2_x, peak2_y), (int(peak2_x + span * 0.05), int(cy + s * 0.15)), (int(peak2_x + span * 0.03), base_y)])
+                    contour3 = expand_stroke([(peak3_x, peak3_y), (int(peak3_x - span * 0.04), base_y)])
+
+                    snow1 = expand_stroke([(peak1_x - 18, peak1_y + 22), (peak1_x - 6, peak1_y + 28), (peak1_x + 8, peak1_y + 20), (peak1_x + 18, peak1_y + 26)])
+                    snow2 = expand_stroke([(peak2_x - 24, peak2_y + 26), (peak2_x - 8, peak2_y + 34), (peak2_x + 10, peak2_y + 24), (peak2_x + 24, peak2_y + 32)])
+
+                    return [ridge, contour1, contour2, contour3, snow1, snow2]
+
+                elif "valley" in sh:
+                    s = max(sz, 110)
+                    span = max(int(cw * 0.8), s * 3)
+                    left_x = int(cx - span / 2)
+                    right_x = int(cx + span / 2)
+
+                    left_hill = expand_stroke([
+                        (left_x, int(cy - s * 0.35)),
+                        (int(left_x + span * 0.20), int(cy - s * 0.10)),
+                        (int(left_x + span * 0.38), int(cy + s * 0.30)),
+                        (int(left_x + span * 0.42), int(cy + s * 0.65))
+                    ])
+                    right_hill = expand_stroke([
+                        (right_x, int(cy - s * 0.30)),
+                        (int(right_x - span * 0.22), int(cy - s * 0.05)),
+                        (int(right_x - span * 0.38), int(cy + s * 0.32)),
+                        (int(right_x - span * 0.42), int(cy + s * 0.65))
+                    ])
+                    horizon = expand_stroke([
+                        (int(left_x + span * 0.30), int(cy - s * 0.20)),
+                        (cx, int(cy - s * 0.38)),
+                        (int(right_x - span * 0.30), int(cy - s * 0.18))
+                    ])
+                    notch_x = cx
+                    river_l = expand_stroke([
+                        (notch_x - 6, int(cy - s * 0.05)),
+                        (notch_x + int(s * 0.25), int(cy + s * 0.25)),
+                        (notch_x - int(s * 0.20), int(cy + s * 0.55)),
+                        (notch_x - int(s * 0.45), int(cy + s * 0.90))
+                    ])
+                    river_r = expand_stroke([
+                        (notch_x + 6, int(cy - s * 0.05)),
+                        (notch_x + int(s * 0.38), int(cy + s * 0.25)),
+                        (notch_x - int(s * 0.08), int(cy + s * 0.55)),
+                        (notch_x - int(s * 0.20), int(cy + s * 0.90))
+                    ])
+                    bird1 = expand_stroke([(cx - 70, cy - int(s * 0.65)), (cx - 62, cy - int(s * 0.60)), (cx - 54, cy - int(s * 0.65))])
+                    bird2 = expand_stroke([(cx - 30, cy - int(s * 0.72)), (cx - 24, cy - int(s * 0.68)), (cx - 18, cy - int(s * 0.72))])
+                    return [left_hill, right_hill, horizon, river_l, river_r, bird1, bird2]
+
+                elif "sun" in sh:
+                    r = max(int(sz * 0.40), 25)
+                    sun_circle = [(int(cx + r * math.cos(i * 2 * math.pi / 36)), int(cy + r * math.sin(i * 2 * math.pi / 36))) for i in range(37)]
+                    rays = []
+                    for k in range(8):
+                        a = k * math.pi / 4
+                        rays.append(smooth_interpolate((int(cx + (r + 8) * math.cos(a)), int(cy + (r + 8) * math.sin(a))),
+                                                       (int(cx + (r + 22) * math.cos(a)), int(cy + (r + 22) * math.sin(a)))))
+                    return [sun_circle] + rays
+
+                elif "tree" in sh:
+                    s = max(sz, 80)
+                    tw = int(s * 0.16)
+                    trunk_base_y = int(cy + s * 0.65)
+                    trunk_top_y = int(cy - s * 0.05)
+                    trunk_l = expand_stroke([(cx - tw, trunk_base_y), (int(cx - tw * 0.7), trunk_top_y)])
+                    trunk_r = expand_stroke([(cx + tw, trunk_base_y), (int(cx + tw * 0.7), trunk_top_y)])
+                    roots = expand_stroke([(cx - tw - 12, trunk_base_y + 4), (cx - tw, trunk_base_y), (cx + tw, trunk_base_y), (cx + tw + 12, trunk_base_y + 4)])
+
+                    canopy_pts = []
+                    crown_cy = int(cy - s * 0.35)
+                    crown_r = int(s * 0.48)
+                    lobes = 10
+                    for i in range(lobes * 6 + 1):
+                        a = i * 2 * math.pi / (lobes * 6)
+                        bump = math.sin(a * lobes) * (crown_r * 0.18)
+                        cr = crown_r + bump
+                        canopy_pts.append((int(cx + cr * math.cos(a)), int(crown_cy + cr * math.sin(a))))
+                    return [trunk_l, trunk_r, roots, canopy_pts]
+
+                elif "cloud" in sh:
+                    s = max(sz, 70)
+                    base_len = s * 1.5
+                    cw_l = int(cx - base_len / 2)
+                    cw_r = int(cx + base_len / 2)
+                    base = smooth_interpolate((cw_l, cy + int(s * 0.15)), (cw_r, cy + int(s * 0.15)))
+                    puffs = []
+                    radii = [s * 0.25, s * 0.40, s * 0.35, s * 0.22]
+                    x_offsets = [-base_len * 0.38, -base_len * 0.10, base_len * 0.18, base_len * 0.40]
+                    for r_p, x_off in zip(radii, x_offsets):
+                        arc = []
+                        p_cx = int(cx + x_off)
+                        p_cy = int(cy + s * 0.15)
+                        for i in range(13):
+                            a = math.pi - i * math.pi / 12
+                            arc.append((int(p_cx + r_p * math.cos(a)), int(p_cy - r_p * math.sin(a))))
+                        puffs.append(arc)
+                    return [base] + puffs
+
+                elif "stick" in sh or "person" in sh or "human" in sh:
+                    s = max(sz, 80)
+                    head_r = int(s * 0.20)
+                    head_cy = int(cy - s * 0.55)
+                    head = [(int(cx + head_r * math.cos(i * 2 * math.pi / 24)), int(head_cy + head_r * math.sin(i * 2 * math.pi / 24))) for i in range(25)]
+                    spine = smooth_interpolate((cx, head_cy + head_r), (cx, cy + int(s * 0.25)))
+                    arms = expand_stroke([(cx - int(s * 0.40), cy - int(s * 0.10)), (cx, cy - int(s * 0.20)), (cx + int(s * 0.40), cy - int(s * 0.10))])
+                    leg_l = smooth_interpolate((cx, cy + int(s * 0.25)), (cx - int(s * 0.30), cy + int(s * 0.75)))
+                    leg_r = smooth_interpolate((cx, cy + int(s * 0.25)), (cx + int(s * 0.30), cy + int(s * 0.75)))
+                    smile = expand_stroke([(cx - 5, head_cy + 3), (cx, head_cy + 7), (cx + 5, head_cy + 3)])
+                    return [head, spine, arms, leg_l, leg_r, smile]
+
+                elif "flower" in sh:
+                    s = max(sz, 60)
+                    stem = expand_stroke([(cx, cy + s), (cx - 2, cy + int(s * 0.5)), (cx, cy)])
+                    leaf1 = expand_stroke([(cx - 2, cy + int(s * 0.6)), (cx - int(s * 0.3), cy + int(s * 0.45)), (cx - 2, cy + int(s * 0.4))])
+                    leaf2 = expand_stroke([(cx + 2, cy + int(s * 0.5)), (cx + int(s * 0.3), cy + int(s * 0.35)), (cx + 2, cy + int(s * 0.3))])
+                    center = [(int(cx + 8 * math.cos(i * 2 * math.pi / 16)), int(cy + 8 * math.sin(i * 2 * math.pi / 16))) for i in range(17)]
+                    petals = []
+                    for k in range(5):
+                        a_mid = k * 2 * math.pi / 5 - math.pi / 2
+                        petal = []
+                        pr = s * 0.25
+                        for i in range(11):
+                            a_rel = -math.pi / 2 + i * math.pi / 10
+                            dist = pr * math.cos(a_rel)
+                            lat = pr * 0.5 * math.sin(a_rel)
+                            px = cx + 8 * math.cos(a_mid) + dist * math.cos(a_mid) - lat * math.sin(a_mid)
+                            py = cy + 8 * math.sin(a_mid) + dist * math.sin(a_mid) + lat * math.cos(a_mid)
+                            petal.append((int(px), int(py)))
+                        petals.append(petal)
+                    return [stem, leaf1, leaf2, center] + petals
+
+                elif "car" in sh:
+                    s = max(sz, 80)
+                    w = s * 1.6
+                    h = s * 0.65
+                    chassis_y = int(cy + h * 0.25)
+                    wheel_r = int(s * 0.18)
+                    wheel_l_x = int(cx - w * 0.28)
+                    wheel_r_x = int(cx + w * 0.28)
+                    wheel1 = [(int(wheel_l_x + wheel_r * math.cos(i * math.pi / 8)), int(chassis_y + wheel_r * math.sin(i * math.pi / 8))) for i in range(17)]
+                    wheel2 = [(int(wheel_r_x + wheel_r * math.cos(i * math.pi / 8)), int(chassis_y + wheel_r * math.sin(i * math.pi / 8))) for i in range(17)]
+                    body = expand_stroke([
+                        (int(cx - w * 0.50), chassis_y),
+                        (int(cx - w * 0.50), int(chassis_y - h * 0.30)),
+                        (int(cx - w * 0.25), int(chassis_y - h * 0.30)),
+                        (int(cx - w * 0.10), int(chassis_y - h * 0.90)),
+                        (int(cx + w * 0.20), int(chassis_y - h * 0.90)),
+                        (int(cx + w * 0.38), int(chassis_y - h * 0.30)),
+                        (int(cx + w * 0.50), int(chassis_y - h * 0.30)),
+                        (int(cx + w * 0.50), chassis_y),
+                        (int(cx - w * 0.50), chassis_y)
+                    ], closed=True)
+                    win_div = smooth_interpolate((int(cx + w * 0.05), int(chassis_y - h * 0.88)), (int(cx + w * 0.05), int(chassis_y - h * 0.32)))
+                    return [wheel1, wheel2, body, win_div]
+
+                return []
+
             # Try UI Automation first for 100% accuracy regardless of screen/scaling
             try:
                 import uiautomation as uia
@@ -375,7 +656,7 @@ class DesktopAutomation:
                     paint_win.SetActive()
                     time.sleep(0.3)
 
-                    target_native_tool = NATIVE_SHAPES.get(shape_lower)
+                    target_native_tool = None if is_human_sketch else NATIVE_SHAPES.get(shape_lower)
 
                     # 1. Select Tool / Shape
                     tool_selected = False
@@ -389,7 +670,7 @@ class DesktopAutomation:
                             time.sleep(0.2)
 
                     if not tool_selected:
-                        # Fallback to Pencil for freehand drawing
+                        # Select Pencil for freehand / human sketch drawing
                         pencil = paint_win.ButtonControl(searchDepth=9, Name='Pencil')
                         if pencil.Exists(1, 0):
                             pencil.Click(simulateMove=False)
@@ -404,7 +685,7 @@ class DesktopAutomation:
                         color_ctrl.Click(simulateMove=False)
                         time.sleep(0.2)
 
-                    # 3. Locate Canvas
+                    # 3. Locate Canvas & calculate geometry
                     canvas = None
                     for ctrl, _ in uia.WalkControl(paint_win, maxDepth=6):
                         if ctrl.Name and 'canvas' in ctrl.Name.lower():
@@ -415,16 +696,67 @@ class DesktopAutomation:
                         crect = canvas.BoundingRectangle
                         canvas_cx = (crect.left + crect.right) // 2
                         canvas_cy = (crect.top + crect.bottom) // 2
+                        canvas_left = crect.left
+                        canvas_top = crect.top
+                        cw = max(crect.right - crect.left, 400)
+                        ch = max(crect.bottom - crect.top, 300)
                     else:
                         prect = paint_win.BoundingRectangle
-                        canvas_cx = prect.left + int((prect.right - prect.left) * 0.5)
-                        canvas_cy = prect.top + int((prect.bottom - prect.top) * 0.6)
+                        cw = int((prect.right - prect.left) * 0.8)
+                        ch = int((prect.bottom - prect.top) * 0.7)
+                        canvas_left = prect.left + int((prect.right - prect.left) * 0.1)
+                        canvas_top = prect.top + int((prect.bottom - prect.top) * 0.2)
+                        canvas_cx = canvas_left + cw // 2
+                        canvas_cy = canvas_top + ch // 2
 
-                    # Use custom coordinates if provided (> 0), otherwise canvas center
-                    draw_x = x if x > 0 else canvas_cx
-                    draw_y = y if y > 0 else canvas_cy
+                    # 4. Canvas-Aware Positioning
+                    if pos_lower == "top":
+                        draw_x = canvas_cx
+                        draw_y = canvas_top + int(ch * 0.30)
+                    elif pos_lower in ("bottom", "ground"):
+                        draw_x = canvas_cx
+                        draw_y = canvas_top + int(ch * 0.72)
+                    elif pos_lower in ("top-right", "sky"):
+                        draw_x = canvas_left + int(cw * 0.80)
+                        draw_y = canvas_top + int(ch * 0.25)
+                    elif pos_lower == "top-left":
+                        draw_x = canvas_left + int(cw * 0.22)
+                        draw_y = canvas_top + int(ch * 0.25)
+                    elif pos_lower == "bottom-right":
+                        draw_x = canvas_left + int(cw * 0.75)
+                        draw_y = canvas_top + int(ch * 0.72)
+                    elif pos_lower == "bottom-left":
+                        draw_x = canvas_left + int(cw * 0.25)
+                        draw_y = canvas_top + int(ch * 0.72)
+                    elif pos_lower == "left":
+                        draw_x = canvas_left + int(cw * 0.28)
+                        draw_y = canvas_cy
+                    elif pos_lower == "right":
+                        draw_x = canvas_left + int(cw * 0.72)
+                        draw_y = canvas_cy
+                    elif pos_lower == "center":
+                        draw_x = canvas_cx
+                        draw_y = canvas_cy
+                    elif x > 0 or y > 0:
+                        # Custom coordinates (relative to canvas if < cw/ch, else absolute screen)
+                        draw_x = canvas_left + x if (0 < x <= cw) else (x if x > 0 else canvas_cx)
+                        draw_y = canvas_top + y if (0 < y <= ch) else (y if y > 0 else canvas_cy)
+                    else:
+                        # Smart shape defaults if position wasn't specified
+                        if any(k in shape_lower for k in ("sun", "cloud", "sky", "bird")):
+                            draw_x = canvas_left + int(cw * 0.80)
+                            draw_y = canvas_top + int(ch * 0.25)
+                        elif any(k in shape_lower for k in ("mountain", "peak", "hills")):
+                            draw_x = canvas_cx
+                            draw_y = canvas_top + int(ch * 0.36)
+                        elif any(k in shape_lower for k in ("house", "home", "cottage", "tree", "car", "stick", "person", "flower", "grass")):
+                            draw_x = canvas_cx
+                            draw_y = canvas_top + int(ch * 0.70)
+                        else:
+                            draw_x = canvas_cx
+                            draw_y = canvas_cy
 
-                    # 4. Perform Drawing using true Win32 mouse events (holds left click down reliably)
+                    # 5. Perform Drawing using Win32 mouse events (reliable left click down)
                     import win32api
                     import win32con
 
@@ -438,15 +770,12 @@ class DesktopAutomation:
                         nx1, ny1 = to_norm(start_x, start_y)
                         nx2, ny2 = to_norm(end_x, end_y)
 
-                        # Move to start
                         win32api.mouse_event(win32con.MOUSEEVENTF_MOVE | win32con.MOUSEEVENTF_ABSOLUTE, nx1, ny1, 0, 0)
-                        time.sleep(0.1)
-
-                        # Hold left click DOWN
-                        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN | win32con.MOUSEEVENTF_ABSOLUTE, nx1, ny1, 0, 0)
                         time.sleep(0.08)
 
-                        # Drag smoothly while holding button down
+                        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN | win32con.MOUSEEVENTF_ABSOLUTE, nx1, ny1, 0, 0)
+                        time.sleep(0.06)
+
                         step_delay = duration / max(steps, 1)
                         for i in range(1, steps + 1):
                             cur_x = int(start_x + (end_x - start_x) * i / steps)
@@ -455,79 +784,82 @@ class DesktopAutomation:
                             win32api.mouse_event(win32con.MOUSEEVENTF_MOVE | win32con.MOUSEEVENTF_ABSOLUTE, cur_nx, cur_ny, 0, 0)
                             time.sleep(step_delay)
 
-                        time.sleep(0.08)
-                        # Release left click UP
+                        time.sleep(0.06)
                         win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP | win32con.MOUSEEVENTF_ABSOLUTE, nx2, ny2, 0, 0)
-                        time.sleep(0.1)
-
-                    def do_points_drag(points_list):
-                        if not points_list:
-                            return
-                        nx, ny = to_norm(points_list[0][0], points_list[0][1])
-                        win32api.mouse_event(win32con.MOUSEEVENTF_MOVE | win32con.MOUSEEVENTF_ABSOLUTE, nx, ny, 0, 0)
-                        time.sleep(0.1)
-
-                        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN | win32con.MOUSEEVENTF_ABSOLUTE, nx, ny, 0, 0)
                         time.sleep(0.08)
 
-                        for px, py in points_list[1:]:
-                            cnx, cny = to_norm(px, py)
-                            win32api.mouse_event(win32con.MOUSEEVENTF_MOVE | win32con.MOUSEEVENTF_ABSOLUTE, cnx, cny, 0, 0)
-                            time.sleep(0.015)
+                    def do_strokes(strokes_list):
+                        for stroke in strokes_list:
+                            if not stroke or len(stroke) < 2:
+                                continue
+                            nx, ny = to_norm(stroke[0][0], stroke[0][1])
+                            win32api.mouse_event(win32con.MOUSEEVENTF_MOVE | win32con.MOUSEEVENTF_ABSOLUTE, nx, ny, 0, 0)
+                            time.sleep(0.04)
 
-                        time.sleep(0.08)
-                        last_nx, last_ny = to_norm(points_list[-1][0], points_list[-1][1])
-                        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP | win32con.MOUSEEVENTF_ABSOLUTE, last_nx, last_ny, 0, 0)
-                        time.sleep(0.1)
+                            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN | win32con.MOUSEEVENTF_ABSOLUTE, nx, ny, 0, 0)
+                            time.sleep(0.03)
 
-                    if target_native_tool and tool_selected:
+                            for px, py in stroke[1:]:
+                                cnx, cny = to_norm(px, py)
+                                win32api.mouse_event(win32con.MOUSEEVENTF_MOVE | win32con.MOUSEEVENTF_ABSOLUTE, cnx, cny, 0, 0)
+                                time.sleep(0.012)
+
+                            time.sleep(0.03)
+                            last_nx, last_ny = to_norm(stroke[-1][0], stroke[-1][1])
+                            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP | win32con.MOUSEEVENTF_ABSOLUTE, last_nx, last_ny, 0, 0)
+                            time.sleep(0.04)
+
+                    if is_human_sketch:
+                        human_strokes = generate_human_strokes(shape_lower, draw_x, draw_y, size, cw, ch)
+                        if human_strokes:
+                            do_strokes(human_strokes)
+                    elif target_native_tool and tool_selected:
                         # Native shapes draw via bounding box drag
                         half = max(size, 40)
                         x1, y1 = draw_x - half, draw_y - half
                         x2, y2 = draw_x + half, draw_y + half
                         do_drag(x1, y1, x2, y2)
                     else:
-                        # Freehand drawing using mathematical points
+                        # Mathematical geometric fallback
                         points = []
                         if shape_lower in ("circle", "oval"):
                             for i in range(37):
                                 a = i * 2 * math.pi / 36
-                                points.append((draw_x + size * math.cos(a), draw_y + size * math.sin(a)))
+                                points.append((int(draw_x + size * math.cos(a)), int(draw_y + size * math.sin(a))))
                         elif shape_lower == "star":
                             outer_r, inner_r = size, size * 0.4
                             for i in range(11):
                                 a = i * math.pi / 5 - math.pi / 2
                                 r = outer_r if i % 2 == 0 else inner_r
-                                points.append((draw_x + r * math.cos(a), draw_y + r * math.sin(a)))
-                        elif shape_lower == "rectangle":
+                                points.append((int(draw_x + r * math.cos(a)), int(draw_y + r * math.sin(a))))
+                        elif shape_lower in ("rectangle", "square"):
                             half = size
                             points = [
-                                (draw_x - half, draw_y - half * 0.7),
-                                (draw_x + half, draw_y - half * 0.7),
-                                (draw_x + half, draw_y + half * 0.7),
-                                (draw_x - half, draw_y + half * 0.7),
-                                (draw_x - half, draw_y - half * 0.7),
+                                (int(draw_x - half), int(draw_y - half * 0.7)),
+                                (int(draw_x + half), int(draw_y - half * 0.7)),
+                                (int(draw_x + half), int(draw_y + half * 0.7)),
+                                (int(draw_x - half), int(draw_y + half * 0.7)),
+                                (int(draw_x - half), int(draw_y - half * 0.7)),
                             ]
                         elif shape_lower == "triangle":
                             h = size * math.sqrt(3) / 2
                             points = [
-                                (draw_x, draw_y - size),
-                                (draw_x + h, draw_y + size * 0.5),
-                                (draw_x - h, draw_y + size * 0.5),
-                                (draw_x, draw_y - size),
+                                (draw_x, int(draw_y - size)),
+                                (int(draw_x + h), int(draw_y + size * 0.5)),
+                                (int(draw_x - h), int(draw_y + size * 0.5)),
+                                (draw_x, int(draw_y - size)),
                             ]
                         else:
                             points = [(draw_x - size, draw_y), (draw_x + size, draw_y)]
 
                         if points:
-                            do_points_drag(points)
+                            do_strokes([points])
 
                     return f"Successfully drew {shape} in {color} at ({draw_x}, {draw_y}) with size {size} in Paint."
             except Exception as uia_err:
                 print(f"UIA drawing fallback due to: {uia_err}")
 
             # Fallback if UIA wasn't available: screen coordinate calculation
-            # Use screen center as a sensible default instead of magic numbers
             import win32api as _w32
             import win32con as _wcon
             _sw = _w32.GetSystemMetrics(_wcon.SM_CXSCREEN)
@@ -560,6 +892,270 @@ class DesktopAutomation:
             return await asyncio.to_thread(_draw)
         except Exception as e:
             return f"Failed to draw: {e}"
+
+    async def fill_color(self, target: str = "house", color: str = "auto",
+                         part: str = "all", x: int = 0, y: int = 0,
+                         position: str = "") -> str:
+        """Flood-fill color inside a drawn shape or object in Microsoft Paint using the Fill bucket tool."""
+        def _fill():
+            import time
+            import ctypes
+            import win32api
+            import win32con
+
+            # Ensure DPI awareness
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(2)
+            except Exception:
+                try:
+                    ctypes.windll.user32.SetProcessDPIAware()
+                except Exception:
+                    pass
+
+            target_lower = (target or "house").lower().strip()
+            color_lower = (color or "auto").lower().strip()
+            part_lower = (part or "all").lower().strip()
+            pos_lower = (position or "").lower().strip()
+
+            COLOR_MAP = {
+                "black": "Black",
+                "red": "Red",
+                "dark red": "Dark red",
+                "blue": "Turquoise",
+                "indigo": "Indigo",
+                "turquoise": "Turquoise",
+                "green": "Green",
+                "lime": "Lime",
+                "yellow": "Yellow",
+                "orange": "Orange",
+                "purple": "Purple",
+                "lavender": "Lavender",
+                "white": "White",
+                "gray": "Grey-50%",
+                "grey": "Grey-50%",
+                "brown": "Brown",
+                "pink": "Rose",
+                "rose": "Rose",
+                "gold": "Gold",
+            }
+
+            import uiautomation as uia
+
+            paint_win = uia.WindowControl(searchDepth=1, SubName='Paint')
+            if not paint_win.Exists(2, 0):
+                return "Microsoft Paint is not open to fill color."
+
+            paint_win.SetActive()
+            time.sleep(0.3)
+
+            # 1. Select the "Fill with color" (bucket) tool
+            fill_tool = paint_win.ButtonControl(searchDepth=9, Name='Fill with color')
+            if not fill_tool.Exists(0.5, 0):
+                fill_tool = paint_win.ButtonControl(searchDepth=9, Name='Fill')
+            if not fill_tool.Exists(0.5, 0):
+                fill_tool = paint_win.ListItemControl(searchDepth=9, Name='Fill with color')
+            if not fill_tool.Exists(0.5, 0):
+                fill_tool = paint_win.ListItemControl(searchDepth=9, Name='Fill')
+            if not fill_tool.Exists(0.5, 0):
+                for ctrl, _ in uia.WalkControl(paint_win, maxDepth=9):
+                    if ctrl.Name and 'fill' in ctrl.Name.lower() and ctrl.ControlTypeName in ('ButtonControl', 'ListItemControl'):
+                        fill_tool = ctrl
+                        break
+
+            if fill_tool and fill_tool.Exists(0.5, 0):
+                fill_tool.Click(simulateMove=False)
+                time.sleep(0.2)
+            else:
+                # Fallback: click right next to Pencil (row 1, col 2)
+                pencil = paint_win.ButtonControl(searchDepth=9, Name='Pencil')
+                if pencil.Exists(1, 0):
+                    prect = pencil.BoundingRectangle
+                    btn_w = prect.right - prect.left
+                    bucket_x = prect.right + btn_w // 2
+                    bucket_y = (prect.top + prect.bottom) // 2
+                    win32api.SetCursorPos((bucket_x, bucket_y))
+                    time.sleep(0.05)
+                    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+                    time.sleep(0.05)
+                    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+                    time.sleep(0.2)
+
+            def select_color(col_name: str):
+                paint_color_name = COLOR_MAP.get(col_name.lower(), col_name.capitalize())
+                color_ctrl = paint_win.ListItemControl(searchDepth=9, Name=paint_color_name)
+                if not color_ctrl.Exists(1, 0):
+                    color_ctrl = paint_win.ButtonControl(searchDepth=9, Name=paint_color_name)
+                if color_ctrl.Exists(1, 0):
+                    color_ctrl.Click(simulateMove=False)
+                    time.sleep(0.15)
+
+            # 2. Locate Canvas
+            canvas = None
+            for ctrl, _ in uia.WalkControl(paint_win, maxDepth=6):
+                if ctrl.Name and 'canvas' in ctrl.Name.lower():
+                    canvas = ctrl
+                    break
+
+            if canvas and canvas.BoundingRectangle:
+                crect = canvas.BoundingRectangle
+                cw = max(crect.right - crect.left, 400)
+                ch = max(crect.bottom - crect.top, 300)
+                canvas_left = crect.left
+                canvas_top = crect.top
+                canvas_cx = (crect.left + crect.right) // 2
+                canvas_cy = (crect.top + crect.bottom) // 2
+            else:
+                prect = paint_win.BoundingRectangle
+                cw = int((prect.right - prect.left) * 0.8)
+                ch = int((prect.bottom - prect.top) * 0.7)
+                canvas_left = prect.left + int((prect.right - prect.left) * 0.1)
+                canvas_top = prect.top + int((prect.bottom - prect.top) * 0.2)
+                canvas_cx = canvas_left + cw // 2
+                canvas_cy = canvas_top + ch // 2
+
+            sw = win32api.GetSystemMetrics(win32con.SM_CXSCREEN)
+            sh = win32api.GetSystemMetrics(win32con.SM_CYSCREEN)
+
+            def to_norm(px, py):
+                return int(px * 65535 / (sw - 1)), int(py * 65535 / (sh - 1))
+
+            def bucket_click(px, py):
+                nx, ny = to_norm(px, py)
+                win32api.mouse_event(win32con.MOUSEEVENTF_MOVE | win32con.MOUSEEVENTF_ABSOLUTE, nx, ny, 0, 0)
+                time.sleep(0.08)
+                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN | win32con.MOUSEEVENTF_ABSOLUTE, nx, ny, 0, 0)
+                time.sleep(0.06)
+                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP | win32con.MOUSEEVENTF_ABSOLUTE, nx, ny, 0, 0)
+                time.sleep(0.15)
+
+            # Determine target center (cx, cy)
+            if pos_lower == "top":
+                cx, cy = canvas_cx, canvas_top + int(ch * 0.30)
+            elif pos_lower in ("bottom", "ground"):
+                cx, cy = canvas_cx, canvas_top + int(ch * 0.72)
+            elif pos_lower in ("top-right", "sky"):
+                cx, cy = canvas_left + int(cw * 0.80), canvas_top + int(ch * 0.25)
+            elif pos_lower == "top-left":
+                cx, cy = canvas_left + int(cw * 0.22), canvas_top + int(ch * 0.25)
+            elif pos_lower == "bottom-right":
+                cx, cy = canvas_left + int(cw * 0.75), canvas_top + int(ch * 0.72)
+            elif pos_lower == "bottom-left":
+                cx, cy = canvas_left + int(cw * 0.25), canvas_top + int(ch * 0.72)
+            elif pos_lower == "left":
+                cx, cy = canvas_left + int(cw * 0.28), canvas_cy
+            elif pos_lower == "right":
+                cx, cy = canvas_left + int(cw * 0.72), canvas_cy
+            elif pos_lower == "center":
+                cx, cy = canvas_cx, canvas_cy
+            else:
+                if any(k in target_lower for k in ("sun", "cloud", "sky")):
+                    cx, cy = canvas_left + int(cw * 0.80), canvas_top + int(ch * 0.25)
+                elif any(k in target_lower for k in ("mountain", "peak", "hills")):
+                    cx, cy = canvas_cx, canvas_top + int(ch * 0.36)
+                elif any(k in target_lower for k in ("house", "home", "cottage", "tree", "car", "stick", "person", "flower")):
+                    cx, cy = canvas_cx, canvas_top + int(ch * 0.70)
+                else:
+                    cx, cy = canvas_cx, canvas_cy
+
+            filled_parts = []
+
+            # 3. Handle specific shape interiors
+            if x > 0 and y > 0:
+                target_x = canvas_left + x if (0 < x <= cw) else x
+                target_y = canvas_top + y if (0 < y <= ch) else y
+                col = "red" if color_lower == "auto" else color_lower
+                select_color(col)
+                bucket_click(target_x, target_y)
+                filled_parts.append(f"coordinates ({target_x}, {target_y}) in {col}")
+
+            elif "house" in target_lower or "home" in target_lower or "cottage" in target_lower:
+                s = 100
+                w = s * 1.3
+                h = s * 0.95
+                y_eaves = int(cy - h / 2)
+
+                roof_pt = (cx, int(y_eaves - s * 0.35))
+                walls_pt = (int(cx - w * 0.22), int(cy + h * 0.12))
+                door_pt = (cx, int(cy + h * 0.28))
+
+                if part_lower == "roof":
+                    col = "red" if color_lower == "auto" else color_lower
+                    select_color(col)
+                    bucket_click(*roof_pt)
+                    filled_parts.append(f"roof in {col}")
+                elif part_lower in ("walls", "wall", "body"):
+                    col = "yellow" if color_lower == "auto" else color_lower
+                    select_color(col)
+                    bucket_click(*walls_pt)
+                    filled_parts.append(f"walls in {col}")
+                elif part_lower == "door":
+                    col = "brown" if color_lower == "auto" else color_lower
+                    select_color(col)
+                    bucket_click(*door_pt)
+                    filled_parts.append(f"door in {col}")
+                else:
+                    # Fill entire house: roof (red), walls (yellow), door (brown)
+                    if color_lower != "auto":
+                        select_color(color_lower)
+                        bucket_click(*roof_pt)
+                        bucket_click(*walls_pt)
+                        filled_parts.append(f"house in {color_lower}")
+                    else:
+                        select_color("red")
+                        bucket_click(*roof_pt)
+                        select_color("yellow")
+                        bucket_click(*walls_pt)
+                        select_color("brown")
+                        bucket_click(*door_pt)
+                        filled_parts.append("house (roof: red, walls: yellow, door: brown)")
+
+            elif "mountain" in target_lower or "peak" in target_lower:
+                col = "green" if color_lower == "auto" else color_lower
+                select_color(col)
+                # Click inside left slope and right slope
+                bucket_click(cx - int(cw * 0.14), cy + 20)
+                bucket_click(cx + int(cw * 0.10), cy + 20)
+                filled_parts.append(f"mountains in {col}")
+
+            elif "sun" in target_lower:
+                col = "yellow" if color_lower == "auto" else color_lower
+                select_color(col)
+                bucket_click(cx, cy)
+                filled_parts.append(f"sun in {col}")
+
+            elif "tree" in target_lower:
+                canopy_col = "green" if color_lower == "auto" else color_lower
+                select_color(canopy_col)
+                bucket_click(cx, cy - 35)
+                trunk_col = "brown" if color_lower == "auto" else color_lower
+                select_color(trunk_col)
+                bucket_click(cx, cy + 30)
+                filled_parts.append(f"tree (canopy: {canopy_col}, trunk: {trunk_col})")
+
+            elif "cloud" in target_lower:
+                col = "turquoise" if color_lower == "auto" else color_lower
+                select_color(col)
+                bucket_click(cx, cy)
+                filled_parts.append(f"cloud in {col}")
+
+            elif "valley" in target_lower:
+                col = "green" if color_lower == "auto" else color_lower
+                select_color(col)
+                bucket_click(cx, cy + 30)
+                filled_parts.append(f"valley in {col}")
+
+            else:
+                col = "red" if color_lower == "auto" else color_lower
+                select_color(col)
+                bucket_click(cx, cy)
+                filled_parts.append(f"{target} in {col}")
+
+            return f"Filled {', '.join(filled_parts)} using Paint's Fill bucket tool."
+
+        try:
+            return await asyncio.to_thread(_fill)
+        except Exception as e:
+            return f"Failed to fill color: {e}"
 
     async def click_at(self, x: int, y: int) -> str:
         """Click at specific screen coordinates."""
