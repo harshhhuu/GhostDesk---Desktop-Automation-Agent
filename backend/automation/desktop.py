@@ -304,8 +304,6 @@ class DesktopAutomation:
         'Rectangle', 'Pencil', etc.), selects colors ('Red', 'Blue', etc.),
         identifies the Canvas area, and executes the drawing stroke.
         """
-        import asyncio
-
         def _draw():
             import time
             import math
@@ -369,7 +367,6 @@ class DesktopAutomation:
             }
 
             # Try UI Automation first for 100% accuracy regardless of screen/scaling
-            uia_success = False
             try:
                 import uiautomation as uia
 
@@ -525,14 +522,18 @@ class DesktopAutomation:
                         if points:
                             do_points_drag(points)
 
-                    uia_success = True
                     return f"Successfully drew {shape} in {color} at ({draw_x}, {draw_y}) with size {size} in Paint."
             except Exception as uia_err:
                 print(f"UIA drawing fallback due to: {uia_err}")
 
             # Fallback if UIA wasn't available: screen coordinate calculation
-            draw_x = x if x > 0 else 600
-            draw_y = y if y > 0 else 450
+            # Use screen center as a sensible default instead of magic numbers
+            import win32api as _w32
+            import win32con as _wcon
+            _sw = _w32.GetSystemMetrics(_wcon.SM_CXSCREEN)
+            _sh = _w32.GetSystemMetrics(_wcon.SM_CYSCREEN)
+            draw_x = x if x > 0 else _sw // 2
+            draw_y = y if y > 0 else _sh // 2
             half = max(size, 40)
             try:
                 import win32api
@@ -706,8 +707,7 @@ class DesktopAutomation:
 
             if entries:
                 listing = "\n".join(entries[:50])
-                total = len(list(dir_path.iterdir()))
-                return f"Contents of {dir_path} ({total} items):\n{listing}"
+                return f"Contents of {dir_path} ({len(entries)} items):\n{listing}"
             return f"Directory is empty: {dir_path}"
         except Exception as e:
             return f"Failed to list directory: {e}"

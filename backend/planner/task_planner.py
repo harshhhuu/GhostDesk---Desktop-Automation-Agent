@@ -176,31 +176,31 @@ If screen context is provided (active application, window title), you MUST follo
 
 ## File Tools
 
-30. **file_create** — Create a new file with content
+31. **file_create** — Create a new file with content
     args: { "path": "C:/Users/.../file.txt", "content": "file contents" }
 
-31. **file_read** — Read the contents of a file
+32. **file_read** — Read the contents of a file
     args: { "path": "C:/Users/.../file.txt" }
 
-32. **file_move** — Move or rename a file
+33. **file_move** — Move or rename a file
     args: { "source": "old/path", "destination": "new/path" }
 
-33. **file_delete** — Delete a file or folder
+34. **file_delete** — Delete a file or folder
     args: { "path": "C:/Users/.../file.txt" }
 
-34. **file_list** — List files in a directory
+35. **file_list** — List files in a directory
     args: { "path": "C:/Users/.../Downloads" }
 
-35. **run_command** — Run a simple PowerShell command
+36. **run_command** — Run a simple PowerShell command
     args: { "command": "Get-Process | Select-Object -First 5" }
 
-36. **run_python** — Run a Python script for complex desktop automation, Office (PowerPoint, Excel, Word), data processing, and document formatting. Has pre-imported `win32com`, `pptx`, `openpyxl`, `Path`, `os`, `shutil`, `pyautogui`.
+37. **run_python** — Run a Python script for complex desktop automation, Office (PowerPoint, Excel, Word), data processing, and document formatting. Has pre-imported `win32com`, `pptx`, `openpyxl`, `Path`, `os`, `shutil`, `pyautogui`.
     args: { "code": "import win32com.client\nppt = win32com.client.GetActiveObject('PowerPoint.Application')\npres = ppt.ActivePresentation\nfor s in pres.Slides:\n    s.FollowMasterBackground = False\n    s.Background.Fill.Solid()\n    s.Background.Fill.ForeColor.RGB = 0x2A1B4E" }
 
-37. **clipboard_get** — Get the current clipboard text
+38. **clipboard_get** — Get the current clipboard text
     args: {}
 
-38. **clipboard_set** — Set clipboard text
+39. **clipboard_set** — Set clipboard text
     args: { "text": "copied text" }
 
 ---
