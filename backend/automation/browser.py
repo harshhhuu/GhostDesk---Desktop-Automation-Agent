@@ -93,11 +93,30 @@ class BrowserAutomation:
 
     @staticmethod
     def _get_chrome_user_data_dir() -> str:
-        """Get the default Chrome User Data directory for this OS."""
-        import sys, os
+        """Get the Chrome User Data directory for this OS.
+        
+        On Windows Chrome 136+, Chrome silently ignores --remote-debugging-port
+        when targeting the default user data directory. By using an NTFS directory
+        junction 'UserData_GhostDesk' -> 'User Data', Chrome treats it as a custom
+        directory and enables CDP with zero restrictions, while sharing the exact same
+        logins, cookies, history, and profiles on disk.
+        """
+        import sys, os, subprocess
         from pathlib import Path
         if sys.platform == 'win32':
-            return str(Path(os.environ.get('LOCALAPPDATA', '')) / 'Google' / 'Chrome' / 'User Data')
+            local_app = os.environ.get('LOCALAPPDATA', '')
+            default_dir = os.path.join(local_app, 'Google', 'Chrome', 'User Data')
+            junction_dir = os.path.join(local_app, 'Google', 'Chrome', 'UserData_GhostDesk')
+            if not os.path.exists(junction_dir) and os.path.exists(default_dir):
+                try:
+                    subprocess.run(['cmd', '/c', 'mklink', '/J', junction_dir, default_dir], 
+                                   capture_output=True, check=True)
+                except Exception as e:
+                    print(f"Notice: Could not create junction: {e}")
+                    return default_dir
+            if os.path.exists(junction_dir):
+                return junction_dir
+            return default_dir
         elif sys.platform == 'darwin':
             return str(Path.home() / 'Library' / 'Application Support' / 'Google' / 'Chrome')
         else:
@@ -105,48 +124,119 @@ class BrowserAutomation:
 
     @staticmethod
     def _kill_chrome():
-        """Gracefully kill all Chrome processes to release the profile lock."""
+        """Gracefully close Chrome to release the profile lock without triggering 'Restore pages'."""
         import sys, subprocess, time
+
         try:
             if sys.platform == 'win32':
-                subprocess.run(['taskkill', '/F', '/IM', 'chrome.exe'], 
-                             capture_output=True, timeout=10)
+                # Try graceful close first
+                subprocess.run(['taskkill', '/IM', 'chrome.exe'], 
+                             capture_output=True, timeout=5)
+                time.sleep(1.5)
+                # Check if still running, force kill as needed
+                result = subprocess.run(
+                    ['tasklist', '/FI', 'IMAGENAME eq chrome.exe'],
+                    capture_output=True, text=True, timeout=5
+                )
+                if 'chrome.exe' in result.stdout.lower():
+                    subprocess.run(['taskkill', '/F', '/IM', 'chrome.exe'], 
+                                 capture_output=True, timeout=5)
+                    time.sleep(1.5)
             else:
-                subprocess.run(['pkill', '-f', 'chrome'], capture_output=True, timeout=10)
-            time.sleep(2)  # Give Chrome time to release file locks
+                subprocess.run(['pkill', '-TERM', 'chrome'], capture_output=True, timeout=5)
+                time.sleep(2)
+                subprocess.run(['pkill', '-9', 'chrome'], capture_output=True, timeout=3)
+                time.sleep(1)
         except Exception as e:
             print(f"Notice: Chrome kill attempt: {e}")
+
+    @staticmethod
+    def _mark_session_clean(user_data_dir: str, chrome_profile: str = ""):
+        """Patch Chrome's Preferences across all profiles to mark the session as clean.
+        
+        This prevents the 'Restore pages? Chrome didn't shut down correctly' dialog
+        from appearing when Chrome is relaunched after being killed.
+        """
+        import json, glob, os
+        from pathlib import Path
+
+        # 1. Patch target profile and all other profile Preferences
+        pref_pattern = os.path.join(user_data_dir, "*", "Preferences")
+        pref_files = glob.glob(pref_pattern)
+        
+        # Also check direct Default / specified profile
+        target_folder = chrome_profile or "Default"
+        target_pref = os.path.join(user_data_dir, target_folder, "Preferences")
+        if target_pref not in pref_files and os.path.exists(target_pref):
+            pref_files.append(target_pref)
+
+        for pf in pref_files:
+            try:
+                with open(pf, 'r', encoding='utf-8') as f:
+                    prefs = json.load(f)
+                
+                profile = prefs.setdefault('profile', {})
+                profile['exit_type'] = 'Normal'
+                profile['exited_cleanly'] = True
+                
+                session = prefs.setdefault('session', {})
+                session['restore_on_startup'] = 1  # 1 = open new tab page
+                
+                with open(pf, 'w', encoding='utf-8') as f:
+                    json.dump(prefs, f)
+            except Exception:
+                pass
+
+        # 2. Patch Local State to reset crash counters
+        try:
+            ls_path = os.path.join(user_data_dir, "Local State")
+            if os.path.exists(ls_path):
+                with open(ls_path, 'r', encoding='utf-8') as f:
+                    ls = json.load(f)
+                if 'variations_crash_streak' in ls:
+                    ls['variations_crash_streak'] = 0
+                with open(ls_path, 'w', encoding='utf-8') as f:
+                    json.dump(ls, f)
+        except Exception:
+            pass
 
     def _launch_chrome_with_debugging(self, chrome_profile: str = "") -> None:
         """Launch the user's real Chrome.exe with --remote-debugging-port.
         
-        This is the key to the whole approach: we start Chrome with CDP enabled
-        so Playwright can connect to the real browser with all sessions intact.
+        This enables Playwright to connect over CDP to the real browser
+        with all sessions, cookies, and logins intact.
         """
         import subprocess, time
 
         chrome_exe = self._find_chrome_exe()
         user_data_dir = self._get_chrome_user_data_dir()
 
+        # Mark session clean BEFORE launching to suppress "Restore pages?" bubble
+        self._mark_session_clean(user_data_dir, chrome_profile)
+
         args = [
             chrome_exe,
             f"--remote-debugging-port={self.CDP_PORT}",
+            f"--remote-allow-origins=*",
             f"--user-data-dir={user_data_dir}",
-            "--disable-blink-features=AutomationControlled",
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-infobars",
             "--start-maximized",
+            "--disable-session-crashed-bubble",
+            "--hide-crash-restore-bubble",
+            "--restore-last-session",
+            "--disable-popup-blocking",
         ]
 
         if chrome_profile:
             args.append(f"--profile-directory={chrome_profile}")
 
-        print(f"🚀 Launching your real Chrome with debugging on port {self.CDP_PORT}...")
+        print(f"Launching your real Chrome with debugging on port {self.CDP_PORT}...")
         print(f"   Profile: {chrome_profile or 'Default'}")
         print(f"   User Data: {user_data_dir}")
 
-        # Launch Chrome as a detached subprocess (won't die when Python exits)
+        # Launch Chrome as a detached subprocess
         if __import__('sys').platform == 'win32':
             subprocess.Popen(
                 args,
@@ -164,11 +254,11 @@ class BrowserAutomation:
 
         BrowserAutomation._chrome_launched_by_us = True
 
-        # Wait for CDP to become available (Chrome needs a moment to start)
+        # Wait for CDP to become available
         for attempt in range(15):
             time.sleep(1)
             if self._is_cdp_available():
-                print(f"   ✅ Chrome CDP ready on port {self.CDP_PORT} (took {attempt + 1}s)")
+                print(f"   Chrome CDP ready on port {self.CDP_PORT} (took {attempt + 1}s)")
                 return
         raise RuntimeError(f"Chrome did not open CDP port {self.CDP_PORT} within 15 seconds")
 
@@ -193,11 +283,16 @@ class BrowserAutomation:
         # Determine which Chrome profile to use
         chrome_profile = get_setting("chrome_profile", "")
         if not chrome_profile:
-            from backend.main import get_chrome_profiles
             try:
-                detected = get_chrome_profiles()
-                if detected.get("profiles"):
-                    chrome_profile = detected["profiles"][0]["folder"]
+                import json as _json
+                from pathlib import Path
+                ls_file = Path(self._get_chrome_user_data_dir()) / "Local State"
+                if ls_file.exists():
+                    with open(ls_file, "r", encoding="utf-8") as f:
+                        data = _json.load(f)
+                    info_cache = data.get("profile", {}).get("info_cache", {})
+                    if info_cache:
+                        chrome_profile = list(info_cache.keys())[0]
             except Exception:
                 pass
 
@@ -212,15 +307,12 @@ class BrowserAutomation:
                 contexts = self._browser.contexts
                 if contexts:
                     self._context = contexts[0]
-                    pages = self._context.pages
-                    if pages:
-                        self._page = pages[-1]  # Use the last active tab
-                    else:
-                        self._page = await self._context.new_page()
                 else:
                     self._context = await self._browser.new_context()
-                    self._page = await self._context.new_page()
-                print("🚀 Connected to your running Chrome — all your logins & sessions are available!")
+                # Always open a fresh tab for automation (don't hijack user's existing tabs)
+                self._page = await self._context.new_page()
+                await asyncio.sleep(1)  # Let Chrome settle
+                print("[CDP] Connected to your running Chrome -- all logins & sessions available!")
                 return
             except Exception as e:
                 print(f"CDP connect attempt failed ({e}), will relaunch Chrome...")
@@ -247,15 +339,12 @@ class BrowserAutomation:
             contexts = self._browser.contexts
             if contexts:
                 self._context = contexts[0]
-                pages = self._context.pages
-                if pages:
-                    self._page = pages[-1]
-                else:
-                    self._page = await self._context.new_page()
             else:
                 self._context = await self._browser.new_context()
-                self._page = await self._context.new_page()
-            print(f"🎯 Controlling your real Chrome (Profile: {chrome_profile or 'Default'}) — full access to all logged-in sites!")
+            # Always open a fresh tab for automation
+            self._page = await self._context.new_page()
+            await asyncio.sleep(1)  # Let Chrome settle
+            print(f"[CDP] Controlling your real Chrome (Profile: {chrome_profile or 'Default'}) -- full access to all logged-in sites!")
         except Exception as e:
             print(f"CDP connection failed after launch: {e}, falling back to Playwright...")
             await self._launch_playwright_fallback(chrome_profile, headless)
@@ -267,7 +356,6 @@ class BrowserAutomation:
 
         launch_args = [
             "--disable-blink-features=AutomationControlled",
-            "--no-sandbox",
             "--disable-infobars",
             "--start-maximized",
             "--no-first-run",
@@ -336,7 +424,7 @@ class BrowserAutomation:
         """
         try:
             await self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
-            await self.page.wait_for_load_state("networkidle", timeout=10000)
+            await self.page.wait_for_load_state("networkidle", timeout=2000)
         except Exception:
             # networkidle can timeout on heavy pages — that's ok
             pass

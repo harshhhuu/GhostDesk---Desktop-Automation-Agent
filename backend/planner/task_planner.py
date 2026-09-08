@@ -289,21 +289,26 @@ When the user asks to draw a scene, illustration, or objects (e.g. in Microsoft 
       Use **run_python** with `openpyxl` to open the source workbook, read row/column data, open or create the target sheet, write the cells, and save.
 20. **Microsoft Teams, University Portals & Course Channels**:
     - When asked to "open teams", check channels, find lab experiments, or download course/lab materials (e.g. "open teams and find Exp 7 in Microservice MCA B1 lab", "open teams and download reference materials"):
-      The user is ALREADY logged into Microsoft Teams and student portals in their normal daily Google Chrome!
-      Do NOT launch an isolated browser! Open it directly in their active daily Chrome using Desktop Tools:
-      1. Use **open_app** with `{"name": "https://teams.microsoft.com"}` — Windows opens this URL directly as a new tab in their active daily Chrome.
-      2. **focus_window** with `{"title": "Chrome"}` to ensure Chrome is focused.
-      3. **wait** with `{"seconds": 5}` to let Teams web app fully load and authenticate.
-      4. **desktop_hotkey** with `{"keys": "ctrl+e"}` to focus the Teams global search bar.
-      5. **desktop_type** with `{"text": "Microservice MCA B1 lab Exp 7"}` (or whatever query was requested).
-      6. **desktop_hotkey** with `{"keys": "enter"}` to search.
-      7. **wait** with `{"seconds": 3}` for results to populate.
-      Do NOT use desktop `open_app("teams")` or launch a separate browser context.
+      GhostDesk connects directly to the user's real daily Chrome where Teams and portals are already logged in!
+      ALWAYS use **Browser Tools**:
+      1. **navigate**: `{"url": "https://teams.cloud.microsoft"}` (or `https://teams.microsoft.com`)
+      2. **wait**: `{"seconds": 4}` for Teams to load
+      3. **type**: `{"selector": "#control-input, input[placeholder*='Search'], input[type='search']", "text": "..."}`
+      4. **keyboard**: `{"key": "Enter"}`
+      5. **wait**: `{"seconds": 3}` for results
+      Do NOT use desktop tools (`open_app`, `desktop_hotkey`) for web apps!
 
-21. **Normal Daily Chrome vs Isolated Browser**:
-    - When the user refers to their "normal Chrome", "daily Chrome", "my Chrome", or wants to open sites like YouTube, portal, email:
-      Use **open_app** with the URL (e.g. `{"name": "https://www.youtube.com"}`) so it opens as a tab in their existing daily Chrome, followed by desktop keyboard/typing shortcuts.
-    - Only use Browser Tools (`navigate`, `extract_text`) when explicitly scraping or performing web test automation.
+21. **Web Tasks, YouTube, Streaming & Daily Chrome**:
+    - GhostDesk controls the user's actual real Google Chrome (with all profiles, accounts, logins, cookies, and bookmarks) using **Browser Tools**.
+    - For ANY web task (YouTube, Google, Amazon, Flipkart, Netflix, Spotify, portals, social media, web apps):
+      ALWAYS use **Browser Tools**:
+      - `navigate`: Go directly to the URL (`https://www.youtube.com`, `https://www.amazon.in`, etc.)
+      - `type`: Type text into the search input with a descriptive selector (e.g. for YouTube: `{"selector": "input#search, input[name='search_query']", "text": "inner light music video"}`)
+      - `keyboard`: Press Enter (`{"key": "Enter"}`)
+      - `wait`: Short wait for results (`{"seconds": 2}`)
+      - `click`: Click the target element (e.g. for YouTube video: `{"selector": "ytd-video-renderer a#video-title, #contents ytd-video-renderer a", "description": "first video result"}`)
+      - If requested to extract info, use `extract_text`.
+    - NEVER use desktop tools (`open_app`, `desktop_type`, `desktop_hotkey`) for website interactions! Desktop tools cannot inspect or interact with web DOM elements and will fail.
 
 22. **Folder & File Size Calculations (Paths with Apostrophes, Spaces, Special Characters)**:
     - When asked to calculate the size of a folder, drive, or file (especially when paths contain apostrophes like "Paid P's", spaces, or special characters):
