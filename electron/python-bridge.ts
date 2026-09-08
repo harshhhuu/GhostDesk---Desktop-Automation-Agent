@@ -30,7 +30,7 @@ export class PythonBridge {
 
     // Spawn Python process
     this.pythonProcess = spawn(pythonCmd, [scriptPath], {
-      env: { ...process.env, PYTHONUNBUFFERED: '1' },
+      env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONUTF8: '1' },
       stdio: 'pipe'
     })
 
@@ -58,7 +58,7 @@ export class PythonBridge {
         console.log('Retrying with python3...')
         pythonCmd = 'python3'
         this.pythonProcess = spawn(pythonCmd, [scriptPath], {
-          env: { ...process.env, PYTHONUNBUFFERED: '1' },
+          env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONUTF8: '1' },
           stdio: 'pipe'
         })
         // Re-wire all event handlers

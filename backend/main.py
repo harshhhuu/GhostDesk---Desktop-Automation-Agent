@@ -342,8 +342,21 @@ async def run_task(command: str, websocket: WebSocket):
         }))
         raise
 
+    except UnicodeEncodeError as e:
+        # Windows encoding issue — not an API key problem
+        error_msg = f"Encoding error (Windows cp1252): {e}"
+        log_action(task_id, "error", error_msg)
+        update_task_status(task_id, "failed", error=error_msg)
+
+        await send(create_envelope("task:complete", {
+            "taskId": task_id,
+            "status": "failed",
+            "error": error_msg,
+            "summary": f"Encoding error occurred. This is a known Windows issue and has been fixed. Please restart the app and try again.",
+        }))
+
     except ValueError as e:
-        # No API key configured — run mock instead
+        # No API key configured
         error_msg = str(e)
         log_action(task_id, "error", f"LLM error: {error_msg}")
         update_task_status(task_id, "failed", error=error_msg)
@@ -352,7 +365,7 @@ async def run_task(command: str, websocket: WebSocket):
             "taskId": task_id,
             "status": "failed",
             "error": error_msg,
-            "summary": f"⚠️ {error_msg}\n\nPlease set your Gemini API key in Settings.",
+            "summary": f"**Configuration Error:** {error_msg}\n\nPlease set your Gemini API key in Settings.",
         }))
 
     except Exception as e:
@@ -365,7 +378,7 @@ async def run_task(command: str, websocket: WebSocket):
             "taskId": task_id,
             "status": "failed",
             "error": str(e),
-            "summary": f"❌ {error_msg}",
+            "summary": f"**Error:** {error_msg}",
         }))
 
 @app.websocket("/ws")
