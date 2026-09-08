@@ -492,3 +492,198 @@
   font-style: italic;
 }
 
+/* ── Inline Chrome Profile Selector ── */
+.input-profile-bar {
+  max-width: 720px;
+  width: 100%;
+  display: flex;
+  justify-content: flex-start;
+  padding: 0 4px;
+}
+
+.input-profile-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-full);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-sm);
+  transition: all 150ms ease;
+}
+
+.input-profile-pill:hover {
+  border-color: var(--accent-light);
+}
+
+.input-profile-icon {
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+.input-profile-title {
+  font-weight: 600;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.input-profile-select {
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  font-family: inherit;
+}
+
+.input-profile-select:focus {
+  color: var(--accent-primary);
+}
+
+/* ── Live Task Execution Widget ── */
+.live-task-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  width: 100%;
+  box-shadow: var(--shadow-md);
+  margin-top: 4px;
+}
+
+.live-task-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.live-task-pulse-dot {
+  width: 8px;
+  height: 8px;
+  background-color: var(--accent-primary);
+  border-radius: 50%;
+  animation: pulse-ring 2s infinite;
+}
+
+@keyframes pulse-ring {
+  0% { transform: scale(0.8); box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0.7); }
+  70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(var(--accent-rgb), 0); }
+  100% { transform: scale(0.8); box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0); }
+}
+
+.live-task-title {
+  font-weight: 600;
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.live-task-badge {
+  background: var(--accent-light);
+  color: var(--accent-primary);
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.live-task-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.live-step-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-body);
+  border: 1px solid transparent;
+  transition: all 200ms ease;
+}
+
+.live-step-running {
+  background: rgba(var(--accent-rgb), 0.05);
+  border-color: rgba(var(--accent-rgb), 0.2);
+}
+
+.live-step-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.live-step-desc {
+  font-size: 13px;
+  color: var(--text-secondary);
+  flex: 1;
+}
+
+.live-step-running .live-step-desc {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.live-step-tool-badge {
+  font-size: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+}
+
+.live-task-preview {
+  margin-top: 16px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  position: relative;
+  border: 1px solid var(--border-light);
+  cursor: pointer;
+  background: var(--bg-body);
+  aspect-ratio: 16 / 9;
+}
+
+.live-task-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.live-task-preview-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0,0,0,0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 200ms ease;
+  backdrop-filter: blur(2px);
+}
+
+.live-task-preview:hover .live-task-preview-overlay {
+  opacity: 1;
+}
+
+.live-task-preview-overlay span {
+  color: white;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 16px;
+  background: rgba(0,0,0,0.6);
+  border-radius: var(--radius-full);
+}

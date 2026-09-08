@@ -1,5 +1,5 @@
 import { useRef, useEffect } from 'react'
-import { Brain, Ghost } from 'lucide-react'
+import { Brain, Ghost, CheckCircle2, Loader2, XCircle, Circle } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
 import MessageBubble from './MessageBubble'
 import InputBar from './InputBar'
@@ -9,12 +9,22 @@ export default function ChatView() {
   const messages = useAppStore((s) => s.messages)
   const isThinking = useAppStore((s) => s.isThinking)
   const thinkingText = useAppStore((s) => s.thinkingText)
+  
+  const isTaskRunning = useAppStore((s) => s.isTaskRunning)
+  const activeTaskId = useAppStore((s) => s.activeTaskId)
+  const tasks = useAppStore((s) => s.tasks)
+  const activeTask = tasks.find(t => t.id === activeTaskId)
+  const currentStepIndex = useAppStore((s) => s.currentStepIndex)
+  const totalSteps = useAppStore((s) => s.totalSteps)
+  const latestScreenshot = useAppStore((s) => s.latestScreenshot)
+  const setActiveView = useAppStore((s) => s.setActiveView)
+
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
   // Auto-scroll to bottom on new messages or thinking update
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, isThinking, thinkingText])
+  }, [messages, isThinking, thinkingText, activeTask])
 
   return (
     <div className="chat-view">
@@ -25,7 +35,7 @@ export default function ChatView() {
           ))}
 
           {/* Antigravity-style live thinking indicator */}
-          {isThinking && (
+          {isThinking && !isTaskRunning && (
             <div className="message-wrapper message-assistant">
               <div className="message-avatar">
                 <Ghost size={16} strokeWidth={2} />
@@ -41,6 +51,44 @@ export default function ChatView() {
                 <div className="thinking-live-text">
                   {thinkingText || 'Analyzing task & conversational memory...'}
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* Live Task Execution Widget */}
+          {isTaskRunning && activeTask?.plan && (
+            <div className="message-wrapper message-assistant">
+              <div className="message-avatar">
+                <Ghost size={16} strokeWidth={2} />
+              </div>
+              <div className="live-task-card">
+                <div className="live-task-header">
+                  <div className="live-task-pulse-dot" />
+                  <span className="live-task-title">Executing Plan ({currentStepIndex}/{totalSteps || activeTask.plan.steps.length})</span>
+                  <span className="live-task-badge">Live</span>
+                </div>
+                <div className="live-task-steps">
+                  {activeTask.plan.steps.map((s) => (
+                    <div key={s.step} className={`live-step-row live-step-${s.status}`}>
+                      <span className="live-step-icon">
+                        {s.status === 'completed' && <CheckCircle2 size={14} className="text-success" />}
+                        {s.status === 'running' && <Loader2 size={14} className="spin text-accent" />}
+                        {s.status === 'failed' && <XCircle size={14} className="text-danger" />}
+                        {s.status === 'pending' && <Circle size={14} className="text-muted" />}
+                      </span>
+                      <span className="live-step-desc">{s.description}</span>
+                      <span className="live-step-tool-badge">{s.tool}</span>
+                    </div>
+                  ))}
+                </div>
+                {latestScreenshot && (
+                  <div className="live-task-preview" onClick={() => setActiveView('liveview')}>
+                    <img src={`data:image/png;base64,${latestScreenshot}`} alt="Live Execution" />
+                    <div className="live-task-preview-overlay">
+                      <span>Click to expand in Live View</span>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -49,6 +49,25 @@ class ActionExecutor:
         total_steps = len(plan.steps)
         completed = 0
         results = []
+        collected_data = []
+
+        BROWSER_TOOL_NAMES = {
+            "navigate", "click", "type", "extract_text", "screenshot", "scroll",
+            "keyboard", "keyboard_combo", "select_option", "check_checkbox",
+            "upload_file", "download_file", "new_tab", "switch_tab", "close_tab",
+            "hover", "drag_drop", "go_back", "go_forward"
+        }
+
+        DATA_PRODUCING_TOOLS = {
+            "extract_text", "run_command", "run_python", "file_read",
+            "file_list", "clipboard_get", "list_windows"
+        }
+        IGNORED_PREFIXES = (
+            "Clicked ", "Typed ", "Navigated to ", "Screenshot captured",
+            "Waited ", "Focused window", "Opened ", "Closed ", "Moved ",
+            "Deleted ", "Created file", "Selected ", "Toggled ", "Uploaded ",
+            "Switched "
+        )
 
         for step in plan.steps:
             # 1. Notify frontend — step starting
@@ -62,7 +81,7 @@ class ActionExecutor:
 
             # 2. Execute the action
             try:
-                result = await self._run_tool(step.tool, step.args)
+                result = await self._run_tool(step.tool, step.args, step.description)
                 setattr(step, "last_result", result)
 
                 # Check if the tool returned an error message
@@ -70,9 +89,29 @@ class ActionExecutor:
                 if res_str.startswith("Failed") or res_str.startswith("Error") or res_str.startswith("BLOCKED") or "execution error" in res_str.lower():
                     raise RuntimeError(res_str)
 
+                # Collect meaningful informational output
+                if res_str and (step.tool in DATA_PRODUCING_TOOLS or (len(res_str) > 30 and not any(res_str.startswith(p) for p in IGNORED_PREFIXES))):
+                    collected_data.append({
+                        "step": step.step,
+                        "tool": step.tool,
+                        "description": step.description,
+                        "output": res_str,
+                    })
+
             except Exception as e:
                 result = str(e)
                 log_action(self.task_id, "error", f"Step {step.step} failed: {e}")
+
+                # Capture an error screenshot before aborting
+                screenshot_b64 = None
+                try:
+                    if step.tool in BROWSER_TOOL_NAMES and self.browser.is_launched:
+                        screenshot_b64 = await self.browser.screenshot()
+                    else:
+                        from backend.context.screen_context import take_live_screenshot
+                        screenshot_b64 = await take_live_screenshot()
+                except Exception:
+                    pass
 
                 # Notify frontend of failure
                 await self.send(_envelope("task:step:done", {
@@ -81,6 +120,7 @@ class ActionExecutor:
                     "result": result,
                     "verified": False,
                     "status": "failed",
+                    "screenshot": screenshot_b64,
                 }))
                 results.append(f"- **Step {step.step}**: {step.description} — ❌ *Failed: {result}*")
                 continue
@@ -91,9 +131,22 @@ class ActionExecutor:
             # 4. Take a screenshot after the step
             screenshot_b64 = None
             try:
-                screenshot_b64 = await self.browser.screenshot()
+                # If it's a wait step, decide context based on previous step or just default to desktop
+                is_browser_tool = step.tool in BROWSER_TOOL_NAMES or (
+                    step.tool == "wait" and step.step > 1 and plan.steps[step.step - 2].tool in BROWSER_TOOL_NAMES
+                )
+                
+                if is_browser_tool and self.browser.is_launched:
+                    screenshot_b64 = await self.browser.screenshot()
+                else:
+                    from backend.context.screen_context import take_live_screenshot
+                    screenshot_b64 = await take_live_screenshot()
             except Exception:
-                pass
+                try:
+                    from backend.context.screen_context import take_live_screenshot
+                    screenshot_b64 = await take_live_screenshot()
+                except Exception:
+                    pass
 
             # 5. Notify frontend — step complete
             completed += 1
@@ -112,32 +165,56 @@ class ActionExecutor:
             # Small delay between steps for stability
             await asyncio.sleep(0.3)
 
-        # Build summary
-        summary = f"### Execution Summary ({completed}/{total_steps} steps completed)\n\n"
-        summary += "\n".join(results)
+        # Build checklist
+        checklist = f"### Execution Summary ({completed}/{total_steps} steps completed)\n\n" + "\n".join(results)
 
-        # If any step produced data output (file list, read, command output, etc.), append it cleanly
-        DATA_PRODUCING_TOOLS = {
-            "file_list", "file_read", "run_command", "list_windows",
-            "clipboard_get", "extract_text"
-        }
-        for step in plan.steps:
-            if step.tool in DATA_PRODUCING_TOOLS and hasattr(step, "last_result") and step.last_result:
-                summary += f"\n\n**Output from Step {step.step} ({step.description}):**\n```\n{step.last_result[:1500]}\n```"
+        # If data was collected from execution, synthesize a clear direct answer for the user
+        if collected_data:
+            combined_output = "\n\n".join(
+                f"[{item['description']}]:\n{item['output']}"
+                for item in collected_data
+            )
+            try:
+                synthesis_prompt = (
+                    f"The user asked: \"{plan.task}\"\n\n"
+                    f"Here is the data collected from the execution:\n"
+                    f"```\n{combined_output[:6000]}\n```\n\n"
+                    f"Provide a clear, helpful, direct answer to the user's prompt using this data.\n"
+                    f"CRITICAL FORMATTING RULES:\n"
+                    f"- If you generate a Markdown table, you MUST put each row on its own separate line with a newline (\\n). NEVER concatenate table rows on the same line with ||. Every table row must be on its own line.\n"
+                    f"- Format lists, bullet points, or product comparisons with clean Markdown with proper line breaks.\n"
+                    f"- Do NOT include raw code logs, debug info, or unnecessary filler. Directly answer what the user asked for."
+                )
+                answer = await self.provider.generate(
+                    prompt=synthesis_prompt,
+                    temperature=0.2,
+                )
+                answer = answer.strip()
+                import re
+                answer = re.sub(r'\|\s*\|', '|\n|', answer)
+                return f"{answer}\n\n---\n\n{checklist}"
+            except Exception as e:
+                print(f"Synthesis notice: {e}")
+                direct_output = "\n\n".join(f"**{item['description']}**:\n```\n{item['output']}\n```" for item in collected_data)
+                return f"{direct_output}\n\n---\n\n{checklist}"
 
-        return summary
+        return checklist
 
-    async def _run_tool(self, tool: str, args: Dict[str, Any]) -> str:
+    async def _run_tool(self, tool: str, args: Dict[str, Any], description: str = "") -> str:
         """Route a tool to browser, desktop, or file handler."""
+        if tool == "click":
+            return await self._tool_click(args, description)
+        if tool == "type":
+            return await self._tool_type(args, description)
+        if tool == "wait":
+            return await self._tool_wait(args)
+
         # Browser tools
         BROWSER_TOOLS = {
             "navigate": self._tool_navigate,
-            "click": self._tool_click,
-            "type": self._tool_type,
             "extract_text": self._tool_extract,
             "screenshot": self._tool_screenshot,
             "scroll": self._tool_scroll,
-            "wait": self._tool_wait,
             "keyboard": self._tool_keyboard,
             "keyboard_combo": self._tool_keyboard_combo,
             "select_option": self._tool_select_option,
@@ -201,20 +278,21 @@ class ActionExecutor:
             return "No URL provided"
         return await self.browser.navigate(url)
 
-    async def _tool_click(self, args: Dict[str, Any]) -> str:
+    async def _tool_click(self, args: Dict[str, Any], description: str = "") -> str:
         selector = args.get("selector", "")
-        description = args.get("description", "")
+        desc = args.get("description", "") or description
         if not selector:
             return "No selector provided"
-        return await self.browser.click(selector, description)
+        return await self.browser.click(selector, desc)
 
-    async def _tool_type(self, args: Dict[str, Any]) -> str:
+    async def _tool_type(self, args: Dict[str, Any], description: str = "") -> str:
         selector = args.get("selector", "")
         text = args.get("text", "")
         clear = args.get("clear_first", True)
+        desc = args.get("description", "") or description
         if not selector or not text:
             return "Missing selector or text"
-        return await self.browser.type_text(selector, text, clear)
+        return await self.browser.type_text(selector, text, clear, description=desc)
 
     async def _tool_extract(self, args: Dict[str, Any]) -> str:
         selector = args.get("selector", "body")
@@ -230,8 +308,9 @@ class ActionExecutor:
         return await self.browser.scroll(direction, amount)
 
     async def _tool_wait(self, args: Dict[str, Any]) -> str:
-        seconds = args.get("seconds", 1.0)
-        return await self.browser.wait(seconds)
+        seconds = float(args.get("seconds", 2.0))
+        await asyncio.sleep(seconds)
+        return f"Waited for {seconds} seconds"
 
     async def _tool_keyboard(self, args: Dict[str, Any]) -> str:
         key = args.get("key", "Enter")

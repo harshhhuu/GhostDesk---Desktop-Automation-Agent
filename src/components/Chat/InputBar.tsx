@@ -1,17 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
-import { SendHorizonal, Sparkles, Square } from 'lucide-react'
+import { SendHorizonal, Sparkles, Square, Globe } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
 import './Chat.css'
-
-// Extend Window for Electron API typing
-declare global {
-  interface Window {
-    electronAPI?: {
-      onFocusInput?: (callback: () => void) => () => void
-      [key: string]: unknown
-    }
-  }
-}
 
 export default function InputBar() {
   const [input, setInput] = useState('')
@@ -20,6 +10,38 @@ export default function InputBar() {
   const isTaskRunning = useAppStore((s) => s.isTaskRunning)
   const isThinking = useAppStore((s) => s.isThinking)
   const thinkingText = useAppStore((s) => s.thinkingText)
+  const [chromeProfiles, setChromeProfiles] = useState<{ folder: string; name: string; email: string }[]>([])
+  const [selectedProfile, setSelectedProfile] = useState<string>('')
+
+  // Load Chrome profiles on mount
+  useEffect(() => {
+    const loadProfiles = async () => {
+      try {
+        const res = await fetch('http://127.0.0.1:8765/api/chrome/profiles')
+        const data = await res.json()
+        if (data.profiles) setChromeProfiles(data.profiles)
+        if (data.selected) setSelectedProfile(data.selected)
+      } catch (err) {
+        console.error('Failed to load Chrome profiles:', err)
+      }
+    }
+    loadProfiles()
+  }, [])
+
+  const handleProfileChange = async (folder: string) => {
+    setSelectedProfile(folder)
+    try {
+      await fetch('http://127.0.0.1:8765/api/settings/all', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chrome_profile: folder }),
+      })
+      const ws = useAppStore.getState().wsSendMessage
+      if (ws) ws('settings:update', { chrome_profile: folder })
+    } catch (err) {
+      console.error('Failed to save profile selection:', err)
+    }
+  }
 
   // Listen for focus-input IPC from global hotkey (Ctrl+Shift+G)
   useEffect(() => {
@@ -90,6 +112,29 @@ export default function InputBar() {
 
   return (
     <div className="input-bar-container">
+      {/* Quick Profile Selector Bar */}
+      {chromeProfiles.length > 0 && (
+        <div className="input-profile-bar">
+          <div className="input-profile-pill">
+            <Globe size={12} className="input-profile-icon" />
+            <span className="input-profile-title">Chrome Profile:</span>
+            <select
+              className="input-profile-select"
+              value={selectedProfile}
+              onChange={(e) => handleProfileChange(e.target.value)}
+              title="Chrome profile used for browser automation"
+            >
+              {chromeProfiles.map((p) => (
+                <option key={p.folder} value={p.folder}>
+                  {p.name} {p.email ? `(${p.email})` : ''}
+                </option>
+              ))}
+              <option value="">GhostDesk Isolated (Guest Mode)</option>
+            </select>
+          </div>
+        </div>
+      )}
+
       <div className="input-bar">
         <Sparkles size={18} className="input-bar-icon" />
         <textarea

@@ -56,8 +56,11 @@ export default function LiveView() {
     }
   }
 
-  // Cleanup on unmount
+  // Auto-start live desktop stream on mount
   useEffect(() => {
+    fetchLiveScreen()
+    setIsLivePolling(true)
+    pollTimerRef.current = setInterval(fetchLiveScreen, LIVE_POLL_INTERVAL)
     return () => {
       if (pollTimerRef.current) {
         clearInterval(pollTimerRef.current)
@@ -65,12 +68,10 @@ export default function LiveView() {
     }
   }, [])
 
-  // Determine which screenshot to show: task screenshot takes priority when agent is working
-  const displayScreenshot = isTaskActive && latestScreenshot
-    ? latestScreenshot
-    : liveData?.screenshot_b64 || latestScreenshot
+  // Determine which screenshot to show: always prefer live data if polling is active, fallback to latestScreenshot
+  const displayScreenshot = liveData?.screenshot_b64 || latestScreenshot
 
-  const displayLabel = isTaskActive && latestScreenshot
+  const displayLabel = isTaskActive
     ? 'Task Execution'
     : liveData?.foreground_app || 'Desktop'
 

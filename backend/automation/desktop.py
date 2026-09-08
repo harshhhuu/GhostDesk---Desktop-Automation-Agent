@@ -38,6 +38,9 @@ APP_REGISTRY: Dict[str, str] = {
     "settings": "ms-settings:",
     "control panel": "control.exe",
     "snipping tool": "snippingtool.exe",
+    "teams": "msteams:",
+    "ms-teams": "msteams:",
+    "microsoft teams": "msteams:",
 }
 
 # Blocked dangerous shell/disk operations for safety
@@ -102,15 +105,28 @@ class DesktopAutomation:
     # --- Application & Folder Control ---
 
     async def open_application(self, name_or_path: str) -> str:
-        """Launch an application or open a file visibly in the foreground."""
+        """Open an application or file. Can be a name like 'notepad' or full path."""
         app_name = name_or_path.lower().strip()
+
+        # 0. Check if it's a URL
+        if app_name.startswith(("http://", "https://", "mailto:", "ms-")):
+            try:
+                os.startfile(name_or_path)
+                await asyncio.sleep(1.0)
+                return f"Opened URL: {name_or_path}"
+            except Exception as e:
+                return f"Failed to open URL {name_or_path}: {e}"
 
         # 1. Check if direct file or path exists
         p = Path(name_or_path).expanduser()
         if p.exists():
             try:
                 os.startfile(str(p))
-                await asyncio.sleep(1.2)
+                await asyncio.sleep(1.5)
+                try:
+                    await self.focus_window(p.stem)
+                except Exception:
+                    pass
                 return f"Opened file: {p}"
             except Exception as e:
                 return f"Failed to open file {p}: {e}"
@@ -128,14 +144,29 @@ class DesktopAutomation:
                 return f"Opened application: {name_or_path}"
 
         # 3. If user asked for a specific file like "capstone" or "capstone.pptx", search common folders
-        for search_dir in [Path.cwd(), Path.cwd().parent, Path.home() / "Desktop", Path.home() / "Documents", Path.home() / "Downloads"]:
+        search_dirs = [
+            get_system_path("desktop"),
+            get_system_path("documents"),
+            get_system_path("downloads"),
+            Path.home() / "Desktop",
+            Path.home() / "Documents",
+            Path.home() / "Downloads",
+            Path.cwd(),
+            Path.cwd().parent,
+        ]
+        target_file_name = p.name if p.name else name_or_path
+        for search_dir in search_dirs:
             if search_dir.exists():
-                matches = list(search_dir.glob(f"*{name_or_path}*"))
+                matches = list(search_dir.glob(f"*{target_file_name}*"))
                 if matches:
                     matched_file = matches[0]
                     try:
                         os.startfile(str(matched_file))
-                        await asyncio.sleep(1.2)
+                        await asyncio.sleep(1.5)
+                        try:
+                            await self.focus_window(matched_file.stem)
+                        except Exception:
+                            pass
                         return f"Opened file: {matched_file.name}"
                     except Exception as e:
                         return f"Failed to open {matched_file}: {e}"
@@ -157,13 +188,13 @@ class DesktopAutomation:
         """Visibly open a folder in Windows File Explorer on the user's screen."""
         path_str = path.strip().lower()
         if path_str in ("downloads", "~/downloads", "download", "my downloads", "downloads folder"):
-            target_path = Path.home() / "Downloads"
+            target_path = get_system_path("downloads")
         elif path_str in ("desktop", "~/desktop", "desktop folder"):
-            target_path = Path.home() / "Desktop"
+            target_path = get_system_path("desktop")
         elif path_str in ("documents", "~/documents", "documents folder"):
-            target_path = Path.home() / "Documents"
+            target_path = get_system_path("documents")
         elif path_str in ("pictures", "~/pictures", "photos"):
-            target_path = Path.home() / "Pictures"
+            target_path = get_system_path("pictures")
         else:
             target_path = Path(path).expanduser()
 
@@ -221,14 +252,35 @@ class DesktopAutomation:
             import win32api
             import time
 
-            def callback(hwnd, results):
-                if win32gui.IsWindowVisible(hwnd):
-                    window_title = win32gui.GetWindowText(hwnd)
-                    if title.lower() in window_title.lower():
-                        results.append(hwnd)
-
             hwnds = []
-            win32gui.EnumWindows(callback, hwnds)
+            try:
+                def callback(hwnd, results):
+                    try:
+                        if win32gui.IsWindowVisible(hwnd):
+                            window_title = win32gui.GetWindowText(hwnd)
+                            if title.lower() in window_title.lower():
+                                results.append(hwnd)
+                    except Exception:
+                        pass
+                win32gui.EnumWindows(callback, hwnds)
+            except Exception:
+                # Fallback using ctypes if pywintypes buffer error occurs
+                import ctypes
+                from ctypes import wintypes
+                def enum_proc(hwnd, lParam):
+                    try:
+                        if ctypes.windll.user32.IsWindowVisible(hwnd):
+                            length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
+                            if length > 0:
+                                buff = ctypes.create_unicode_buffer(length + 1)
+                                ctypes.windll.user32.GetWindowTextW(hwnd, buff, length + 1)
+                                if title.lower() in buff.value.lower():
+                                    hwnds.append(hwnd)
+                    except Exception:
+                        pass
+                    return True
+                WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+                ctypes.windll.user32.EnumWindows(WNDENUMPROC(enum_proc), 0)
 
             if not hwnds:
                 return f"No window found matching: {title}"
@@ -1192,6 +1244,14 @@ class DesktopAutomation:
         import io
         from PIL import ImageGrab
         try:
+            try:
+                import ctypes
+                user32 = ctypes.windll.user32
+                desk = user32.OpenInputDesktop(0, False, 0x01FF)
+                if desk:
+                    user32.SetThreadDesktop(desk)
+            except Exception:
+                pass
             pil_img = ImageGrab.grab(all_screens=True)
             buf = io.BytesIO()
             pil_img.save(buf, format="PNG")
@@ -1276,11 +1336,11 @@ class DesktopAutomation:
         try:
             path_str = path.strip().lower()
             if path_str in ("downloads", "~/downloads", "download", "my downloads", "downloads folder"):
-                dir_path = Path.home() / "Downloads"
+                dir_path = get_system_path("downloads")
             elif path_str in ("desktop", "~/desktop", "desktop folder"):
-                dir_path = Path.home() / "Desktop"
+                dir_path = get_system_path("desktop")
             elif path_str in ("documents", "~/documents", "documents folder"):
-                dir_path = Path.home() / "Documents"
+                dir_path = get_system_path("documents")
             else:
                 dir_path = Path(path).expanduser()
 
@@ -1320,11 +1380,14 @@ class DesktopAutomation:
 
         try:
             result = subprocess.run(
-                ["powershell", "-Command", command],
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
                 capture_output=True, text=True, timeout=30,
                 cwd=os.path.expanduser("~")
             )
             output = result.stdout.strip()
+            if result.returncode != 0:
+                err = result.stderr.strip() or output or "Unknown command error"
+                return f"Error executing shell command (exit code {result.returncode}):\n{err}"
             if result.stderr:
                 output += f"\nSTDERR: {result.stderr.strip()}"
             # Truncate long output
@@ -1450,8 +1513,9 @@ def get_system_path(name="desktop"):
                 if stderr_lines:
                     output += f"\nSTDERR: {chr(10).join(stderr_lines)}"
 
-            if result.returncode != 0 and not output:
-                return f"Python execution error (exit code {result.returncode}):\n{result.stderr.strip()}"
+            if result.returncode != 0:
+                err_text = output or result.stderr.strip() or "Unknown error"
+                return f"Error executing Python script (exit code {result.returncode}):\n{err_text}"
 
             return output if output else "Python script executed successfully."
         except subprocess.TimeoutExpired:

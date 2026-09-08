@@ -79,14 +79,48 @@ class GeminiProvider(LLMProvider):
 
         config = types.GenerateContentConfig(**config_kwargs)
 
-        # Make the API call
-        response = self.client.models.generate_content(
-            model=self.model,
-            contents=contents,
-            config=config,
-        )
+        import asyncio
+        from backend.config import FALLBACK_MODEL
 
-        return response.text or ""
+        # Build candidate fallback cascade, ensuring deduplication
+        candidate_models = [self.model, FALLBACK_MODEL, "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
+        models_to_try = []
+        for m in candidate_models:
+            if m and m not in models_to_try:
+                models_to_try.append(m)
+
+        last_error = None
+
+        for model_name in models_to_try:
+            for attempt in range(2):
+                try:
+                    response = await self.client.aio.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    )
+                    text = response.text or ""
+                    if not text and response.candidates and response.candidates[0].content:
+                        parts = response.candidates[0].content.parts or []
+                        text = "".join(getattr(p, "text", "") for p in parts if hasattr(p, "text"))
+                    if text:
+                        return text
+                except Exception as e:
+                    last_error = e
+                    err_str = str(e).lower()
+                    if "429" in err_str or "quota" in err_str:
+                        print(f"Gemini API quota exhausted on {model_name} ({e}), switching to fallback model immediately...")
+                        break
+                    elif "503" in err_str or "unavailable" in err_str or "demand" in err_str:
+                        print(f"Gemini API transient error on {model_name} ({e}), retrying (attempt {attempt + 1}/2)...")
+                        await asyncio.sleep(1.0)
+                        continue
+                    else:
+                        break
+
+        if last_error:
+            raise last_error
+        return ""
 
 
 class OpenRouterProvider(LLMProvider):

@@ -31,24 +31,104 @@ class BrowserAutomation:
     def is_launched(self) -> bool:
         return self._page is not None and not self._page.is_closed()
 
+
+    @staticmethod
+    def _prepare_chrome_profile(chrome_profile: str) -> str:
+        """Prepare a dedicated automation profile directory initialized from the user's Chrome profile.
+
+        Chrome strictly forbids remote debugging on its default User Data directory
+        ('DevTools remote debugging requires a non-default data directory').
+        This initializes a dedicated GhostDesk profile folder with the user's profile
+        settings, cookies, and logins so they are preserved without hitting security blocks.
+        """
+        import os, sys, shutil
+        from pathlib import Path
+        from backend.config import APP_DATA_DIR
+
+        # Safe folder name for filesystem
+        safe_name = "".join(c for c in chrome_profile if c.isalnum() or c in (' ', '_', '-')).strip() or "default_profile"
+        target_base = APP_DATA_DIR / "chrome_profiles" / safe_name
+        target_profile = target_base / chrome_profile
+        target_base.mkdir(parents=True, exist_ok=True)
+        target_profile.mkdir(parents=True, exist_ok=True)
+
+        if sys.platform == 'win32':
+            source_user_data = Path(os.environ.get('LOCALAPPDATA', '')) / 'Google' / 'Chrome' / 'User Data'
+        elif sys.platform == 'darwin':
+            source_user_data = Path.home() / 'Library' / 'Application Support' / 'Google' / 'Chrome'
+        else:
+            source_user_data = Path.home() / '.config' / 'google-chrome'
+
+        if not source_user_data.exists():
+            return str(target_base)
+
+        # 1. Copy Local State and configure to prevent profile picker popup
+        target_local_state = target_base / "Local State"
+        source_local_state = source_user_data / "Local State"
+        if source_local_state.exists():
+            try:
+                import json
+                with open(source_local_state, 'r', encoding='utf-8') as f:
+                    ls = json.load(f)
+                ls.setdefault('browser', {})['show_profile_picker_on_startup'] = False
+                ls.setdefault('profile', {})['last_used'] = chrome_profile
+                with open(target_local_state, 'w', encoding='utf-8') as f:
+                    json.dump(ls, f)
+            except Exception as e:
+                print(f"Notice: Local State copy: {e}")
+
+        # 2. Sync profile items into target profile (e.g. Profile 1) on first launch
+        source_profile = source_user_data / chrome_profile
+        if source_profile.exists():
+            items = [
+                "Network", "Cookies", "Login Data", "Web Data",
+                "Preferences", "Secure Preferences", "Local Storage",
+                "Session Storage", "Sessions"
+            ]
+            for item in items:
+                src = source_profile / item
+                dst = target_profile / item
+                if src.exists() and not dst.exists():
+                    try:
+                        if src.is_file():
+                            shutil.copy2(src, dst)
+                        elif src.is_dir():
+                            shutil.copytree(src, dst, ignore=shutil.ignore_patterns("*.lock", "*Singleton*"))
+                    except Exception as e:
+                        # Files currently locked by running Chrome will be bypassed gracefully
+                        pass
+
+        return str(target_base)
+
     async def launch(self, headless: Optional[bool] = None) -> None:
-        """Launch persistent Chrome browser context. Preserves all logins, cookies, and tabs."""
+        """Launch persistent Chrome browser context.
+
+        Uses the user's real Google Chrome profile with all logins, cookies, and sessions.
+        """
         if self.is_launched:
             return
 
         from backend.db.database import get_setting
         from backend.config import APP_DATA_DIR
+        import os, sys
 
         if headless is None:
-            # Default to False (visible browser) so you can see it working!
             headless = get_setting("browser_headless", "false").lower() == "true"
 
-        profile_dir = APP_DATA_DIR / "browser_profile"
-        profile_dir.mkdir(parents=True, exist_ok=True)
+        # Determine which profile to use
+        chrome_profile = get_setting("chrome_profile", "")
+        if not chrome_profile:
+            from backend.main import get_chrome_profiles
+            try:
+                detected = get_chrome_profiles()
+                if detected.get("profiles"):
+                    chrome_profile = detected["profiles"][0]["folder"]
+            except Exception:
+                pass
 
         self._playwright = await async_playwright().start()
 
-        # 1. First attempt: Attach to existing open Chrome if running with --remote-debugging-port=9222
+        # 1. First attempt: Attach to existing open Chrome via CDP (port 9222)
         try:
             self._browser = await self._playwright.chromium.connect_over_cdp(
                 "http://127.0.0.1:9222",
@@ -59,28 +139,41 @@ class BrowserAutomation:
             print("🚀 Attached directly to your existing open Chrome (port 9222) with all your logged-in accounts!")
             return
         except Exception:
-            # Chrome not running with CDP, fallback to dedicated persistent profile
             pass
 
         launch_args = [
             "--disable-blink-features=AutomationControlled",
             "--no-sandbox",
             "--disable-infobars",
+            "--start-maximized",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-profile-picker",
         ]
 
-        # Try opening with installed Google Chrome channel first so it feels like your native browser
+        # 2. Determine profile directory
+        if chrome_profile:
+            profile_dir = self._prepare_chrome_profile(chrome_profile)
+            profile_label = f"Google Chrome (Profile: {chrome_profile})"
+            launch_args.append(f"--profile-directory={chrome_profile}")
+        else:
+            profile_dir = str(APP_DATA_DIR / "browser_profile")
+            os.makedirs(profile_dir, exist_ok=True)
+            profile_label = "Google Chrome (Default Automation Profile)"
+
+        # 3. Launch with installed Google Chrome channel (real native Chrome)
         try:
             self._context = await self._playwright.chromium.launch_persistent_context(
                 user_data_dir=str(profile_dir),
                 channel="chrome",
                 headless=headless,
                 slow_mo=250 if not headless else 0,
-                viewport={"width": 1366, "height": 768},
+                no_viewport=True,
                 args=launch_args,
             )
             browser_name = "Google Chrome"
         except Exception as e:
-            print(f"Could not launch Chrome channel ({e}), falling back to Chromium")
+            print(f"Chrome channel launch notice ({e}), trying with bundled Chromium")
             self._context = await self._playwright.chromium.launch_persistent_context(
                 user_data_dir=str(profile_dir),
                 headless=headless,
@@ -96,7 +189,28 @@ class BrowserAutomation:
             self._page = await self._context.new_page()
 
         mode_str = "headless" if headless else "visible"
-        print(f"Browser launched ({mode_str} {browser_name} with persistent profile at {profile_dir})")
+        print(f"Browser launched ({mode_str} {browser_name} with {profile_label})")
+
+    @staticmethod
+    def _is_chrome_running() -> bool:
+        """Check if Google Chrome is currently running."""
+        import sys
+        try:
+            import subprocess
+            if sys.platform == 'win32':
+                result = subprocess.run(
+                    ['tasklist', '/FI', 'IMAGENAME eq chrome.exe'],
+                    capture_output=True, text=True, timeout=5
+                )
+                return 'chrome.exe' in result.stdout.lower()
+            else:
+                result = subprocess.run(
+                    ['pgrep', '-x', 'chrome'],
+                    capture_output=True, timeout=5
+                )
+                return result.returncode == 0
+        except Exception:
+            return False
 
     async def close(self) -> None:
         """Close the browser context and clean up."""
@@ -112,74 +226,370 @@ class BrowserAutomation:
 
     # --- Core Actions ---
 
+    def _sanitize_selector(self, selector: str) -> str:
+        """Clean up LLM-generated CSS selector syntax errors."""
+        import re
+        sel = selector.strip()
+        # Remove trailing wildcards, commas, or dangling operators: e.g. "input[...]*", "button, "
+        sel = re.sub(r'[\*\+\~>\,\s]+$', '', sel)
+        # Remove invalid wildcard right after closing bracket: e.g. ]* or ]+
+        sel = re.sub(r'\][\*\+~]+', ']', sel)
+        return sel.strip()
+
     async def navigate(self, url: str) -> str:
-        """Navigate to a URL and wait for the page to load."""
+        """Navigate to a URL and wait for the page to load.
+        Automatically detects 404 / Page Not Found and recovers by navigating to the base domain.
+        """
         try:
             await self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
             await self.page.wait_for_load_state("networkidle", timeout=10000)
         except Exception:
             # networkidle can timeout on heavy pages — that's ok
             pass
+
+        # Check for 404 / Page Not Found
+        try:
+            title = (await self.page.title()).lower()
+            is_404 = any(kw in title for kw in ["page not found", "404 not found", "not found", "404 -"])
+            if is_404:
+                from urllib.parse import urlparse
+                parsed = urlparse(url)
+                if parsed.scheme and parsed.netloc and parsed.path and parsed.path != "/":
+                    base_url = f"{parsed.scheme}://{parsed.netloc}"
+                    print(f"Detected 404 on {url}, recovering to base URL: {base_url}")
+                    await self.page.goto(base_url, wait_until="domcontentloaded", timeout=20000)
+                    return f"Navigated to {base_url} (recovered from 404 at {parsed.path})"
+        except Exception:
+            pass
+
         return f"Navigated to {self.page.url}"
 
+    def _extract_click_keywords(self, selector: str, description: str) -> list:
+        """Extract meaningful keywords for finding clickable buttons/links."""
+        import re
+        keywords = []
+        combined = f"{description} {selector}"
+
+        # Quoted strings: 'Compare', "Search"
+        quoted = re.findall(r"""['"]([^'"]+)['"]""", combined)
+        keywords.extend(quoted)
+
+        # Common action terms in tech/shopping sites
+        ACTION_WORDS = [
+            "compare", "search", "submit", "apply", "filter", "go",
+            "next", "continue", "done", "buy", "cart", "view",
+            "sort", "add"
+        ]
+        combined_lower = combined.lower()
+        for word in ACTION_WORDS:
+            if word in combined_lower and word not in [k.lower() for k in keywords]:
+                keywords.append(word.capitalize())
+
+        # If selector is a simple word (not CSS punctuation)
+        if not any(c in selector for c in '[]#.>+~:='):
+            s_clean = selector.strip()
+            if s_clean and s_clean.lower() not in [k.lower() for k in keywords]:
+                keywords.append(s_clean)
+
+        return keywords
+
     async def click(self, selector: str, description: str = "") -> str:
-        """Click an element. Tries multiple selector strategies."""
+        """Click an element with a robust multi-strategy fallback chain:
+        1. Cleaned direct CSS selector(s) (handles comma-separated lists, tests visibility)
+        2. Semantic keywords from description/selector (e.g. 'Compare', 'Search', 'Submit')
+        3. Role-based matching (button, link, tab, menuitem)
+        4. Text content matching (exact & fuzzy)
+        5. Attributes (aria-label, title, value)
+        6. Dropdown / autocomplete suggestions list (if user is looking for an option)
+        7. Force-click & dispatchEvent fallback
+        """
+        clean_sel = self._sanitize_selector(selector)
+        sub_selectors = [self._sanitize_selector(s) for s in clean_sel.split(",") if s.strip()]
+
+        async def _try_click(el, strat: str) -> Optional[str]:
+            try:
+                if await el.count() > 0:
+                    first_el = el.first
+                    try:
+                        await first_el.scroll_into_view_if_needed(timeout=2000)
+                        await first_el.click(timeout=4000)
+                        return f"Clicked via {strat}: {description or selector}"
+                    except Exception:
+                        try:
+                            await first_el.click(force=True, timeout=2000)
+                            return f"Force-clicked via {strat}: {description or selector}"
+                        except Exception:
+                            await first_el.dispatch_event("click")
+                            return f"Dispatched click via {strat}: {description or selector}"
+            except Exception:
+                pass
+            return None
+
+        # Strategy 1: Direct CSS selector(s) — try visible instances first
+        for s in sub_selectors:
+            try:
+                res = await _try_click(self.page.locator(f"{s}:visible"), f"CSS ({s}:visible)")
+                if res:
+                    return res
+                res = await _try_click(self.page.locator(s), f"CSS ({s})")
+                if res:
+                    return res
+            except Exception:
+                pass
+
+        # Strategy 2: Semantic keywords from description and selector
+        keywords = self._extract_click_keywords(selector, description)
+        for kw in keywords:
+            # Try button/link by role
+            for role in ["button", "link", "tab", "menuitem"]:
+                res = await _try_click(self.page.get_by_role(role, name=kw, exact=False), f"role={role} name='{kw}'")
+                if res:
+                    return res
+
+            # Try visible clickable elements with text
+            res = await _try_click(
+                self.page.locator(f'button:has-text("{kw}"):visible, a:has-text("{kw}"):visible, [role="button"]:has-text("{kw}"):visible, input[type="submit"][value*="{kw}" i]:visible, input[type="button"][value*="{kw}" i]:visible'),
+                f"element with text '{kw}'"
+            )
+            if res:
+                return res
+
+            # Try aria-label or title
+            res = await _try_click(
+                self.page.locator(f'[aria-label*="{kw}" i]:visible, [title*="{kw}" i]:visible'),
+                f"aria/title '{kw}'"
+            )
+            if res:
+                return res
+
+            # General text match
+            res = await _try_click(self.page.get_by_text(kw, exact=False), f"text '{kw}'")
+            if res:
+                return res
+
+        # Strategy 3: Dropdown / Autocomplete suggestion matching (if open on page)
         try:
-            # Strategy 1: Direct CSS selector
-            element = self.page.locator(selector).first
-            if await element.count() > 0:
-                await element.click(timeout=5000)
-                return f"Clicked: {description or selector}"
+            suggestions = self.page.locator(
+                '[role="listbox"] [role="option"]:visible, '
+                '.autocomplete-suggestions div:visible, '
+                'ul.ui-autocomplete li:visible, '
+                '.search-suggestions li:visible, '
+                '.dropdown-menu li:visible, '
+                '.suggest-list li:visible'
+            )
+            if await suggestions.count() > 0:
+                sug_first = suggestions.first
+                res = await _try_click(sug_first, "autocomplete suggestion dropdown")
+                if res:
+                    return res
         except Exception:
             pass
 
-        try:
-            # Strategy 2: Text content match
-            element = self.page.get_by_text(selector, exact=False).first
-            if await element.count() > 0:
-                await element.click(timeout=5000)
-                return f"Clicked by text: {description or selector}"
-        except Exception:
-            pass
-
-        try:
-            # Strategy 3: Role + name (accessibility)
-            element = self.page.get_by_role("button", name=selector).first
-            if await element.count() > 0:
-                await element.click(timeout=5000)
-                return f"Clicked by role: {description or selector}"
-        except Exception:
-            pass
-
-        try:
-            # Strategy 4: Placeholder match (for inputs)
-            element = self.page.get_by_placeholder(selector).first
-            if await element.count() > 0:
-                await element.click(timeout=5000)
-                return f"Clicked by placeholder: {description or selector}"
-        except Exception:
-            pass
+        # Strategy 4: Placeholder match (for input buttons or fields)
+        for s in sub_selectors:
+            res = await _try_click(self.page.get_by_placeholder(s), f"placeholder '{s}'")
+            if res:
+                return res
 
         return f"Failed to find element: {selector}"
 
-    async def type_text(self, selector: str, text: str, clear_first: bool = True) -> str:
-        """Type text into an input field."""
-        try:
-            # Try CSS selector first
-            element = self.page.locator(selector).first
-            if await element.count() == 0:
-                # Fallback to placeholder
-                element = self.page.get_by_placeholder(selector).first
+    async def type_text(self, selector: str, text: str, clear_first: bool = True, description: str = "") -> str:
+        """Type text into an input field.
 
-            if await element.count() > 0:
-                if clear_first:
-                    await element.fill("")
-                await element.fill(text)
-                return f"Typed '{text}' into {selector}"
-        except Exception as e:
-            return f"Failed to type into {selector}: {e}"
+        Uses a robust multi-strategy fallback chain:
+        1. Cleaned CSS selector(s)
+        2. Placeholder text match (from selector & description)
+        3. aria-label match
+        4. Label text association
+        5. Role-based (textbox/searchbox/combobox)
+        6. Smart nth-visible-input (inspects both selector & description for ordinal hints)
+        7. General visible text/search input fallback
+        8. Click + keyboard type fallback
+        """
+        clean_sel = self._sanitize_selector(selector)
+        sub_selectors = [self._sanitize_selector(s) for s in clean_sel.split(",") if s.strip()]
+
+        async def _fill(el, strategy_name: str) -> str:
+            """Fill an element and return success message."""
+            try:
+                await el.scroll_into_view_if_needed(timeout=2000)
+            except Exception:
+                pass
+            if clear_first:
+                try:
+                    await el.fill("")
+                except Exception:
+                    pass
+            try:
+                await el.fill(text)
+            except Exception:
+                # Fallback to click + keyboard type if direct fill fails
+                await el.click(force=True, timeout=2000)
+                await self.page.keyboard.press("Control+a")
+                await self.page.keyboard.press("Backspace")
+                await self.page.keyboard.type(text, delay=30)
+            return f"Typed '{text}' into {selector} (via {strategy_name})"
+
+        # --- Strategy 1: Direct CSS selector(s) ---
+        for s in sub_selectors:
+            try:
+                el = self.page.locator(f"{s}:visible").first
+                if await el.count() > 0:
+                    return await _fill(el, f"CSS ({s}:visible)")
+                el = self.page.locator(s).first
+                if await el.count() > 0:
+                    return await _fill(el, f"CSS ({s})")
+            except Exception:
+                pass
+
+        # Combine hints from both selector and description
+        placeholder_texts = self._extract_placeholder_hints(f"{selector} {description}")
+
+        # --- Strategy 2: Placeholder match ---
+        for ph in placeholder_texts:
+            try:
+                element = self.page.get_by_placeholder(ph, exact=False).first
+                if await element.count() > 0:
+                    return await _fill(element, f"placeholder '{ph}'")
+            except Exception:
+                pass
+
+        # --- Strategy 3: aria-label match ---
+        for ph in placeholder_texts:
+            try:
+                element = self.page.locator(f'[aria-label*="{ph}" i]').first
+                if await element.count() > 0:
+                    return await _fill(element, f"aria-label '{ph}'")
+            except Exception:
+                pass
+
+        # --- Strategy 4: Label text association ---
+        for ph in placeholder_texts:
+            try:
+                element = self.page.get_by_label(ph, exact=False).first
+                if await element.count() > 0:
+                    return await _fill(element, f"label '{ph}'")
+            except Exception:
+                pass
+
+        # --- Strategy 5: Role-based (textbox/searchbox/combobox) ---
+        for ph in placeholder_texts:
+            for role in ["textbox", "searchbox", "combobox"]:
+                try:
+                    element = self.page.get_by_role(role, name=ph).first
+                    if await element.count() > 0:
+                        return await _fill(element, f"role={role} name='{ph}'")
+                except Exception:
+                    pass
+
+        # --- Strategy 6: Smart nth-visible-input ---
+        # Inspect both selector AND description for ordinal clues ('first', 'second', '1', '2')
+        target_index = self._detect_input_index(f"{selector} {description}")
+        all_visible_inputs = self.page.locator(
+            'input[type="text"]:visible, '
+            'input[type="search"]:visible, '
+            'input:not([type]):visible, '
+            'input[type=""]:visible, '
+            'textarea:visible'
+        )
+        try:
+            count = await all_visible_inputs.count()
+            if count > 0:
+                idx_to_use = target_index if (target_index >= 0 and target_index < count) else 0
+                element = all_visible_inputs.nth(idx_to_use)
+                return await _fill(element, f"visible input #{idx_to_use + 1} of {count}")
+        except Exception:
+            pass
+
+        # --- Strategy 7: Click + keyboard type on any empty input ---
+        try:
+            count = await all_visible_inputs.count()
+            for idx in range(count):
+                el = all_visible_inputs.nth(idx)
+                val = await el.input_value(timeout=1000)
+                if not val.strip():
+                    await el.click(timeout=2000)
+                    await self.page.keyboard.type(text, delay=50)
+                    return f"Typed '{text}' into empty input #{idx + 1} (via keyboard fallback)"
+        except Exception:
+            pass
 
         return f"Failed to find input: {selector}"
+
+    def _extract_placeholder_hints(self, selector: str) -> list:
+        """Extract meaningful text hints from a CSS selector string or description.
+
+        Examples:
+            "input[placeholder='Second']"  → ['Second']
+            "input[placeholder='Phone 2'], #search_box2" → ['Phone 2', 'Second', 'search']
+            "Samsung Galaxy S25 Ultra" → ['Samsung Galaxy S25 Ultra']
+        """
+        import re
+        hints = []
+
+        # Extract quoted values from placeholder='...' or placeholder="..."
+        quoted = re.findall(r"""placeholder\s*[=~*|^$]*=\s*['"]([^'"]+)['"]""", selector, re.IGNORECASE)
+        hints.extend(quoted)
+
+        # Extract from aria-label
+        aria = re.findall(r"""aria-label\s*[=~*|^$]*=\s*['"]([^'"]+)['"]""", selector, re.IGNORECASE)
+        hints.extend(aria)
+
+        # Extract common field keywords from description
+        FIELD_KEYWORDS = ["mobile", "phone", "search", "laptop", "product", "item", "query", "compare"]
+        sel_lower = selector.lower()
+        for kw in FIELD_KEYWORDS:
+            if kw in sel_lower and kw not in [h.lower() for h in hints]:
+                hints.append(kw)
+
+        # If it's just plain text (not a CSS selector), use it directly
+        if not any(c in selector for c in '[]#.>+~:='):
+            hints.append(selector.strip())
+
+        # Deduplicate while preserving order
+        seen = set()
+        unique = []
+        for h in hints:
+            h = h.strip()
+            if h and h.lower() not in seen:
+                seen.add(h.lower())
+                unique.append(h)
+        return unique if unique else [selector.strip()]
+
+    def _detect_input_index(self, selector: str) -> int:
+        """Detect which input index (0-based) a selector or description is targeting.
+
+        Returns -1 if no index hint is found.
+
+        Detects patterns like:
+            'first', 'Second', 'Phone 2', '#search_box2',
+            'input:nth-of-type(2)', 'second phone comparison field'
+        """
+        import re
+        sel_lower = selector.lower()
+
+        # Explicit nth-of-type or nth-child
+        nth_match = re.search(r'nth-(?:of-type|child)\((\d+)\)', sel_lower)
+        if nth_match:
+            return int(nth_match.group(1)) - 1  # Convert 1-based to 0-based
+
+        # Numbered IDs/names like #search_box2, #input2, name="phone2"
+        id_match = re.search(r'[#\[](?:search_?box|input|field|phone)[\-_]?(\d+)', sel_lower)
+        if id_match:
+            return int(id_match.group(1)) - 1
+
+        # Ordinal words (check first/second/etc. in selector or description!)
+        ordinals = {'first': 0, 'second': 1, 'third': 2, 'fourth': 3, 'fifth': 4}
+        for word, idx in ordinals.items():
+            if re.search(rf'\b{word}\b', sel_lower):
+                return idx
+
+        # "Phone 2", "input 3", "slot 1", etc.
+        num_match = re.search(r'(?:phone|input|field|box|slot|comparison)\s*(\d+)', sel_lower)
+        if num_match:
+            return int(num_match.group(1)) - 1
+
+        return -1
 
     async def extract_text(self, selector: str = "body") -> str:
         """Extract text content from an element."""

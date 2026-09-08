@@ -130,7 +130,8 @@ export function useWebSocket() {
             break;
 
           case 'task:complete':
-            setAgentStatus('idle');
+            const isFailure = payload.status === 'failed' || payload.status === 'cancelled' || !!payload.error;
+            setAgentStatus(isFailure ? 'error' : 'idle');
             setTaskRunning(false);
             setThinking(false);
             const assistantMsg: ChatMessage = {
@@ -142,7 +143,11 @@ export function useWebSocket() {
             };
             addMessage(assistantMsg);
             
-            updateTask(payload.taskId, { status: 'completed' });
+            updateTask(payload.taskId, { 
+              status: (payload.status as any) || (payload.error ? 'failed' : 'completed'),
+              error: payload.error,
+              result: payload.summary
+            });
             setProgress(0, 0, '');
             break;
             

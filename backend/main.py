@@ -70,6 +70,7 @@ class AllSettingsPayload(BaseModel):
     confirm_delete: str = "true"
     no_auto_password: str = "true"
     ask_before_email: str = "true"
+    chrome_profile: str = ""
 
 # --- REST Endpoints ---
 @app.get("/health")
@@ -90,10 +91,11 @@ def save_settings(payload: SettingsPayload):
 def load_all_settings():
     return {
         "apiKey": get_setting("gemini_api_key", ""),
-        "model": get_setting("model", "gemini-3.6-flash"),
+        "model": get_setting("model", "gemini-3.5-flash"),
         "confirm_delete": get_setting("confirm_delete", "true"),
         "no_auto_password": get_setting("no_auto_password", "true"),
         "ask_before_email": get_setting("ask_before_email", "true"),
+        "chrome_profile": get_setting("chrome_profile", ""),
     }
 
 @app.post("/api/settings/all")
@@ -105,7 +107,54 @@ def save_all_settings(payload: AllSettingsPayload):
     set_setting("confirm_delete", payload.confirm_delete)
     set_setting("no_auto_password", payload.no_auto_password)
     set_setting("ask_before_email", payload.ask_before_email)
+    if payload.chrome_profile is not None:
+        set_setting("chrome_profile", payload.chrome_profile)
     return {"status": "success"}
+
+@app.get("/api/chrome/profiles")
+def get_chrome_profiles():
+    """Detect all Chrome profiles installed on this system."""
+    import json as _json
+    from pathlib import Path
+
+    profiles = []
+    selected = get_setting("chrome_profile", "")
+
+    try:
+        if sys.platform == 'win32':
+            user_data = Path(os.environ.get('LOCALAPPDATA', '')) / 'Google' / 'Chrome' / 'User Data'
+        elif sys.platform == 'darwin':
+            user_data = Path.home() / 'Library' / 'Application Support' / 'Google' / 'Chrome'
+        else:
+            user_data = Path.home() / '.config' / 'google-chrome'
+
+        local_state_file = user_data / 'Local State'
+        if local_state_file.exists():
+            with open(local_state_file, 'r', encoding='utf-8') as f:
+                data = _json.load(f)
+                info_cache = data.get('profile', {}).get('info_cache', {})
+                for folder, info in info_cache.items():
+                    prof_path = user_data / folder
+                    if prof_path.exists():
+                        profiles.append({
+                            "folder": folder,
+                            "name": info.get('name', folder),
+                            "email": info.get('user_name', ''),
+                            "gaia_name": info.get('gaia_name', ''),
+                        })
+    except Exception as e:
+        print(f"Error detecting Chrome profiles: {e}")
+
+    # If no profile is currently selected, default to the user's primary profile
+    if not selected and profiles:
+        selected = profiles[0]["folder"]
+        set_setting("chrome_profile", selected)
+
+    return {
+        "profiles": profiles,
+        "selected": selected,
+        "chrome_user_data": str(user_data) if profiles else "",
+    }
 
 @app.get("/api/screen/live")
 async def get_live_screen():
@@ -206,7 +255,7 @@ async def run_task(command: str, websocket: WebSocket):
             "text": f"Detected active app: {active_app} — Reviewing command & memory...",
         }))
 
-        # 3. Plan + Launch browser IN PARALLEL (speed rule #5)
+        # 3. Plan task across tools
         log_action(task_id, "info", f"Planning task: '{command}' (active app: {active_app} — {window_title})")
         browser = get_active_browser()
 
@@ -214,14 +263,24 @@ async def run_task(command: str, websocket: WebSocket):
         await send(create_envelope("task:thinking", {
             "taskId": task_id,
             "stage": "planning",
-            "text": "Synthesizing execution plan across 38 tools...",
+            "text": "Synthesizing execution plan across 40 tools...",
         }))
 
-        plan_task = asyncio.create_task(planner.plan(command, history=history, screen_context=screen_context))
-        browser_task = asyncio.create_task(browser.launch())
+        plan = await planner.plan(command, history=history, screen_context=screen_context)
 
-        plan = await plan_task
-        await browser_task
+        # Only launch browser if the plan actually uses browser tools!
+        BROWSER_TOOL_NAMES = {
+            "navigate", "extract_text", "screenshot", "scroll", "keyboard",
+            "keyboard_combo", "select_option", "check_checkbox", "upload_file",
+            "download_file", "new_tab", "switch_tab", "close_tab", "hover",
+            "drag_drop", "go_back", "go_forward"
+        }
+        has_browser_step = any(
+            s.tool in BROWSER_TOOL_NAMES or (s.tool in ("click", "type") and not s.tool.startswith("desktop_"))
+            for s in plan.steps
+        )
+        if has_browser_step:
+            await browser.launch()
 
         log_action(task_id, "success", f"Plan generated: {len(plan.steps)} steps (reasoning: {plan.reasoning})")
 
@@ -267,6 +326,7 @@ async def run_task(command: str, websocket: WebSocket):
 
         await send(create_envelope("task:complete", {
             "taskId": task_id,
+            "status": "completed",
             "reasoning": plan.reasoning,
             "summary": reply_content,
         }))
@@ -277,6 +337,7 @@ async def run_task(command: str, websocket: WebSocket):
         save_message(str(uuid.uuid4()), "assistant", "⏹️ **Task stopped.** Execution was cancelled by user.", task_id)
         await send(create_envelope("task:complete", {
             "taskId": task_id,
+            "status": "cancelled",
             "summary": "⏹️ **Task stopped.** Execution was cancelled by user.",
         }))
         raise
@@ -289,6 +350,8 @@ async def run_task(command: str, websocket: WebSocket):
 
         await send(create_envelope("task:complete", {
             "taskId": task_id,
+            "status": "failed",
+            "error": error_msg,
             "summary": f"⚠️ {error_msg}\n\nPlease set your Gemini API key in Settings.",
         }))
 
@@ -300,6 +363,8 @@ async def run_task(command: str, websocket: WebSocket):
 
         await send(create_envelope("task:complete", {
             "taskId": task_id,
+            "status": "failed",
+            "error": str(e),
             "summary": f"❌ {error_msg}",
         }))
 
@@ -344,7 +409,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     set_setting("gemini_api_key", api_key)
                 if payload.get("model"):
                     set_setting("model", payload["model"])
-                for key in ["confirm_delete", "no_auto_password", "ask_before_email"]:
+                for key in ["confirm_delete", "no_auto_password", "ask_before_email", "chrome_profile"]:
                     if key in payload:
                         set_setting(key, payload[key])
                 await manager.send_json(
@@ -357,7 +422,25 @@ async def websocket_endpoint(websocket: WebSocket):
         print(f"WebSocket error: {e}")
         manager.disconnect(websocket)
 
-# Startup/shutdown handled by lifespan context manager above
+def free_port(port: int):
+    """Ensure port is not occupied by an orphaned process from a previous run."""
+    try:
+        import psutil
+        current_pid = os.getpid()
+        for conn in psutil.net_connections(kind="inet"):
+            if conn.laddr and conn.laddr.port == port and conn.pid and conn.pid != current_pid:
+                try:
+                    proc = psutil.Process(conn.pid)
+                    print(f"Port {port} occupied by PID {conn.pid} ({proc.name()}). Terminating old instance...")
+                    proc.terminate()
+                    proc.wait(timeout=2)
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+                except Exception as e:
+                    print(f"Note: Could not terminate PID {conn.pid}: {e}")
+    except Exception as e:
+        print(f"Note: Port check skipped ({e})")
 
 if __name__ == "__main__":
+    free_port(WS_PORT)
     uvicorn.run("backend.main:app", host=WS_HOST, port=WS_PORT, reload=False)

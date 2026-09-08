@@ -115,6 +115,14 @@ async def take_live_screenshot() -> Optional[str]:
         from PIL import ImageGrab
 
         def _capture():
+            try:
+                import ctypes
+                user32 = ctypes.windll.user32
+                desk = user32.OpenInputDesktop(0, False, 0x01FF)
+                if desk:
+                    user32.SetThreadDesktop(desk)
+            except Exception:
+                pass
             img = ImageGrab.grab(all_screens=False)  # Primary monitor only for speed
             # Resize for efficiency (max 1280px wide)
             if img.width > 1280:
