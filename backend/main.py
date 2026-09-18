@@ -315,18 +315,26 @@ async def run_task(command: str, websocket: WebSocket):
             send=send,
             task_id=task_id,
         )
-        summary = await executor.execute(plan)
+        exec_status, summary = await executor.execute(plan)
 
         # Keep browser open after task completes so the user can see & inspect the final page!
 
-        # 6. Complete task
-        update_task_status(task_id, "completed", result=summary)
-        reply_content = f"I've completed your task: **\"{command}\"**!\n\n{summary}"
+        # 6. Complete task with honest status
+        update_task_status(task_id, exec_status, result=summary)
+
+        # Honest completion message based on actual execution outcome
+        if exec_status == "completed":
+            reply_content = f"I've completed your task: **\"{command}\"**!\n\n{summary}"
+        elif exec_status == "partial":
+            reply_content = f"I partially completed your task: **\"{command}\"** — some steps couldn't be executed.\n\n{summary}"
+        else:
+            reply_content = f"I was unable to complete your task: **\"{command}\"** — most steps failed.\n\n{summary}"
+
         save_message(str(uuid.uuid4()), "assistant", reply_content, task_id)
 
         await send(create_envelope("task:complete", {
             "taskId": task_id,
-            "status": "completed",
+            "status": exec_status,
             "reasoning": plan.reasoning,
             "summary": reply_content,
         }))

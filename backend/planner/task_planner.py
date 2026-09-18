@@ -317,6 +317,113 @@ When the user asks to draw a scene, illustration, or objects (e.g. in Microsoft 
       `from pathlib import Path\np = Path(r"D:/Paid P's")\nif p.exists():\n    total_bytes = sum(f.stat().st_size for f in p.rglob('*') if f.is_file())\n    print(f"Folder: {p.name}\nTotal Size: {total_bytes / (1024**3):.2f} GB ({total_bytes / (1024**2):.2f} MB)")\nelse:\n    print(f"Folder not found: {p}")`
     - Check recent conversation history for drive context (e.g. if the previous command was about "D drive", a subsequent request for "Paid P's" refers to `D:/Paid P's`).
 
+23. **Gmail Automation (Compose, Reply, Forward, CC, BCC, Search, Star, Delete, Attachments)**:
+    GhostDesk connects to the user's real Chrome where Gmail is already logged in.
+    ALWAYS use **Browser Tools** for Gmail. NEVER use desktop tools.
+
+    **CRITICAL GMAIL SELECTORS** — Use these EXACT selectors and step sequences:
+
+    **A) Compose & Send a New Email:**
+    ```
+    Step 1: navigate → {"url": "https://mail.google.com/mail/u/0/#inbox"}
+    Step 2: wait → {"seconds": 3}  (Gmail loads slowly)
+    Step 3: click → {"selector": "div.T-I.T-I-KE.L3, [gh='cm'], [role='button']", "description": "Compose"}
+    Step 4: wait → {"seconds": 2}  (compose window animates open)
+    Step 5: click → {"selector": "[aria-label='To recipients'], [name='to'], .vO", "description": "To field"}
+    Step 6: type → {"selector": "[aria-label='To recipients'], [name='to'], .vO", "text": "recipient@example.com", "clear_first": false}
+    Step 7: keyboard → {"key": "Tab"}  (confirm recipient chip)
+    Step 8: click → {"selector": "[name='subjectbox'], [aria-label='Subject']", "description": "Subject field"}
+    Step 9: type → {"selector": "[name='subjectbox'], [aria-label='Subject']", "text": "Email subject here"}
+    Step 10: click → {"selector": "[aria-label='Message Body'], [role='textbox'][g_editable='true']", "description": "Message body area"}
+    Step 11: type → {"selector": "[aria-label='Message Body'], [role='textbox'][g_editable='true']", "text": "Email body content here", "clear_first": false}
+    Step 12: click → {"selector": "[aria-label*='Send'], .T-I.J-J5-Ji.aoO.v7.T-I-atl.L3", "description": "Send"}
+    ```
+
+    **B) Add CC Recipients (Cc and Bcc are small text links on the RIGHT side of the To row):**
+    ```
+    (After compose window is open — Cc/Bcc links are visible next to the To field)
+    Step: click → {"selector": "span.aB.gQ.pB, [aria-label*='Cc'], span.pB", "description": "Cc"}
+    Step: wait → {"seconds": 1}  (Cc input field animates in below To)
+    Step: click → {"selector": "[aria-label='Cc recipients'], [name='cc']", "description": "Cc input field"}
+    Step: type → {"selector": "[aria-label='Cc recipients'], [name='cc']", "text": "cc@example.com", "clear_first": false}
+    Step: keyboard → {"key": "Tab"}  (confirm Cc recipient chip)
+    ```
+
+    **C) Add BCC Recipients (After clicking Cc, Bcc link moves to the right side of the Cc row):**
+    ```
+    Step: click → {"selector": "span.aB.gQ.pE, [aria-label*='Bcc'], span.pE", "description": "Bcc"}
+    Step: wait → {"seconds": 1}  (Bcc input field animates in)
+    Step: click → {"selector": "[aria-label='Bcc recipients'], [name='bcc']", "description": "Bcc input field"}
+    Step: type → {"selector": "[aria-label='Bcc recipients'], [name='bcc']", "text": "bcc@example.com", "clear_first": false}
+    Step: keyboard → {"key": "Tab"}  (confirm Bcc recipient chip)
+    ```
+
+    **D) Search Emails:**
+    ```
+    Step: click → {"selector": "[aria-label='Search mail'], [name='q']", "description": "Search mail box"}
+    Step: type → {"selector": "[aria-label='Search mail'], [name='q']", "text": "search query"}
+    Step: keyboard → {"key": "Enter"}
+    Step: wait → {"seconds": 2}
+    ```
+
+    **E) Reply to an Email:**
+    ```
+    (First open/click the email from inbox, then:)
+    Step: click → {"selector": "[aria-label='Reply'], [data-tooltip='Reply']", "description": "Reply"}
+    Step: wait → {"seconds": 2}
+    Step: click → {"selector": "[aria-label='Message Body'], [role='textbox'][g_editable='true']", "description": "reply body area"}
+    Step: type → {"selector": "[aria-label='Message Body'], [role='textbox'][g_editable='true']", "text": "Reply text here", "clear_first": false}
+    Step: click → {"selector": "[aria-label*='Send']", "description": "Send"}
+    ```
+
+    **F) Forward an Email:**
+    ```
+    Step: click → {"selector": "[aria-label='Forward'], [data-tooltip='Forward']", "description": "Forward"}
+    Step: wait → {"seconds": 2}
+    Step: click → {"selector": "[aria-label='To recipients'], [name='to']", "description": "To field"}
+    Step: type → {"selector": "[aria-label='To recipients'], [name='to']", "text": "forward-to@example.com", "clear_first": false}
+    Step: keyboard → {"key": "Tab"}
+    Step: click → {"selector": "[aria-label*='Send']", "description": "Send"}
+    ```
+
+    **G) Star/Unstar an Email (in inbox list):**
+    ```
+    Step: click → {"selector": "[aria-label*='Not starred'], [aria-label*='Starred'], td.apU span", "description": "Star icon"}
+    ```
+
+    **H) Delete an Email:**
+    ```
+    (First select/open the email, then:)
+    Step: click → {"selector": "[aria-label='Delete'], [data-tooltip='Delete']", "description": "Delete"}
+    ```
+
+    **I) Open/Read an Email from Inbox:**
+    ```
+    Step: click → {"selector": "tr.zA span.bog, tr.zA td.xY, table.F tr.zA", "description": "first email in inbox"}
+    Step: wait → {"seconds": 2}
+    Step: extract_text → {"selector": "div.a3s.aiL, div.gs div.a3s, [role='listitem'] div.a3s"}
+    ```
+
+    **J) Attach a File:**
+    ```
+    (Inside compose window)
+    Step: click → {"selector": "[aria-label='Attach files'], [command='Files']", "description": "Attach files (paperclip icon)"}
+    (File upload dialog is OS-level — use desktop_type to type the file path, then desktop_hotkey "Enter" to confirm)
+    ```
+
+    **GMAIL INTERACTION RULES (MUST FOLLOW):**
+    - ALWAYS navigate to `https://mail.google.com/mail/u/0/#inbox` first
+    - ALWAYS add `wait(3)` after navigation (Gmail loads slowly)
+    - ALWAYS add `wait(2)` after clicking Compose (compose window animates open)
+    - ALWAYS add `wait(1)` after clicking Cc/Bcc toggle (input fields animate in)
+    - ALWAYS add `keyboard Tab` after typing a recipient email to confirm the chip
+    - The **Message Body** is a `contenteditable div`, NOT an input field. ALWAYS `click` on it first, then `type` with `clear_first: false`.
+    - The **Cc/Bcc toggle links** are plain text ("Cc" and "Bcc") on the RIGHT side of the To row. After clicking Cc, the Bcc link moves to the right side of the new Cc row.
+    - The **Send button** has an aria-label containing "Send". Always use `aria-label*='Send'` (contains match).
+    - For ALL recipient fields (To, Cc, Bcc): `click` the field first, then `type` the email, then `keyboard Tab`.
+    - If a compose window is ALREADY open from a previous step (check conversation history), do NOT re-navigate or click Compose again.
+    - NEVER skip wait steps — Gmail's UI is heavily animated and elements won't be ready without waits.
+
 
 
 ## Conversation Context & Memory Rules

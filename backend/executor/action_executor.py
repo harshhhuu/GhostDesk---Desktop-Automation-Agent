@@ -41,13 +41,16 @@ class ActionExecutor:
         self.send = send
         self.task_id = task_id
 
-    async def execute(self, plan: TaskPlan) -> str:
+    async def execute(self, plan: TaskPlan) -> tuple:
         """Execute all steps in the plan with verification.
 
-        Returns a summary string of the execution results.
+        Returns a tuple of (status, summary_string):
+          - status: 'completed' | 'partial' | 'failed'
+          - summary: markdown execution report
         """
         total_steps = len(plan.steps)
         completed = 0
+        failed_count = 0
         results = []
         collected_data = []
 
@@ -84,9 +87,21 @@ class ActionExecutor:
                 result = await self._run_tool(step.tool, step.args, step.description)
                 setattr(step, "last_result", result)
 
-                # Check if the tool returned an error message
+                # Check if the tool returned an error message (expanded detection)
                 res_str = str(result).strip()
-                if res_str.startswith("Failed") or res_str.startswith("Error") or res_str.startswith("BLOCKED") or "execution error" in res_str.lower():
+                res_lower = res_str.lower()
+                is_failure = (
+                    res_str.startswith("Failed") or
+                    res_str.startswith("Error") or
+                    res_str.startswith("BLOCKED") or
+                    res_lower.startswith("could not") or
+                    res_lower.startswith("unable to") or
+                    "execution error" in res_lower or
+                    "not found" in res_lower or
+                    "no element" in res_lower or
+                    "timed out" in res_lower
+                )
+                if is_failure:
                     raise RuntimeError(res_str)
 
                 # Collect meaningful informational output
@@ -100,6 +115,7 @@ class ActionExecutor:
 
             except Exception as e:
                 result = str(e)
+                failed_count += 1
                 log_action(self.task_id, "error", f"Step {step.step} failed: {e}")
 
                 # Capture an error screenshot before aborting
@@ -165,8 +181,29 @@ class ActionExecutor:
             # Small delay between steps for stability
             await asyncio.sleep(0.3)
 
-        # Build checklist
-        checklist = f"### Execution Summary ({completed}/{total_steps} steps completed)\n\n" + "\n".join(results)
+        # ── Compute honest overall status ──
+        if failed_count == 0:
+            overall_status = "completed"
+        elif failed_count < total_steps:
+            overall_status = "partial"
+        else:
+            overall_status = "failed"
+
+        # ── End-of-task verification (single Gemini vision call) ──
+        if overall_status != "failed":
+            verification_result = await self._verify_task_completion(plan)
+            if verification_result == "not_done":
+                # Vision says the task doesn't look complete
+                if overall_status == "completed":
+                    overall_status = "partial"
+
+        # Build checklist with honest status label
+        status_label = {
+            "completed": "All steps completed",
+            "partial": "Partially completed — some steps failed",
+            "failed": "Failed — could not complete the task",
+        }[overall_status]
+        checklist = f"### Execution Summary ({completed}/{total_steps} steps completed) — {status_label}\n\n" + "\n".join(results)
 
         # If data was collected from execution, synthesize a clear direct answer for the user
         if collected_data:
@@ -192,13 +229,13 @@ class ActionExecutor:
                 answer = answer.strip()
                 import re
                 answer = re.sub(r'\|\s*\|', '|\n|', answer)
-                return f"{answer}\n\n---\n\n{checklist}"
+                return (overall_status, f"{answer}\n\n---\n\n{checklist}")
             except Exception as e:
                 print(f"Synthesis notice: {e}")
                 direct_output = "\n\n".join(f"**{item['description']}**:\n```\n{item['output']}\n```" for item in collected_data)
-                return f"{direct_output}\n\n---\n\n{checklist}"
+                return (overall_status, f"{direct_output}\n\n---\n\n{checklist}")
 
-        return checklist
+        return (overall_status, checklist)
 
     async def _run_tool(self, tool: str, args: Dict[str, Any], description: str = "") -> str:
         """Route a tool to browser, desktop, or file handler."""
@@ -492,8 +529,10 @@ class ActionExecutor:
                     pass
 
         elif step.tool == "click":
-            # Generic check — page should have changed somehow
-            # For now just trust the click succeeded if no exception was thrown
+            # Check if the click result indicates success (not a "Failed" return)
+            last_result = getattr(step, "last_result", "")
+            if isinstance(last_result, str) and last_result.lower().startswith("failed"):
+                return False
             return True
 
         elif step.tool in ("screenshot", "scroll", "wait", "keyboard"):
@@ -508,3 +547,74 @@ class ActionExecutor:
 
         # Default: trust the execution result
         return True
+
+    async def _verify_task_completion(self, plan: TaskPlan) -> str:
+        """End-of-task verification: take a screenshot and ask Gemini if the task looks done.
+
+        Returns 'done' or 'not_done'.
+        Works for both browser and desktop tasks — uses the appropriate screenshot source.
+        Skips verification only for pure file/command tasks with no visual component.
+        """
+        BROWSER_TOOL_NAMES = {
+            "navigate", "click", "type", "extract_text", "screenshot", "scroll",
+            "keyboard", "keyboard_combo", "select_option", "check_checkbox",
+            "hover", "new_tab", "switch_tab",
+        }
+        DESKTOP_TOOL_NAMES = {
+            "open_app", "open_folder", "close_app", "focus_window",
+            "desktop_click", "desktop_type", "desktop_hotkey", "desktop_screenshot",
+            "draw_shape", "fill_color",
+        }
+        SKIP_VERIFICATION_TOOLS = {
+            "file_create", "file_read", "file_move", "file_delete", "file_list",
+            "run_command", "run_python", "clipboard_get", "clipboard_set",
+        }
+
+        plan_tools = {s.tool for s in plan.steps}
+        has_browser_steps = bool(plan_tools & BROWSER_TOOL_NAMES)
+        has_desktop_steps = bool(plan_tools & DESKTOP_TOOL_NAMES)
+        is_pure_file_task = plan_tools.issubset(SKIP_VERIFICATION_TOOLS | {"wait"})
+
+        # Skip verification for pure file/command tasks (no visual output to check)
+        if is_pure_file_task:
+            return "done"
+
+        try:
+            import base64 as _b64
+
+            # Choose screenshot source: browser page or full desktop
+            if has_browser_steps and self.browser.is_launched:
+                screenshot_b64 = await self.browser.screenshot()
+            elif has_desktop_steps:
+                from backend.context.screen_context import take_live_screenshot
+                screenshot_b64 = await take_live_screenshot()
+            else:
+                return "done"  # No visual context available
+
+            screenshot_bytes = _b64.b64decode(screenshot_b64)
+
+            verify_prompt = (
+                f"The user asked the AI agent to: \"{plan.task}\"\n\n"
+                f"The agent executed {len(plan.steps)} steps and claims the task is done.\n"
+                f"Look at this screenshot of the current screen state.\n\n"
+                f"Does the screen show that the requested task was actually completed successfully?\n"
+                f"Consider: Are the expected UI elements visible? Did the action produce the expected result?\n\n"
+                f"Reply with ONLY one word: DONE or NOT_DONE"
+            )
+
+            response = await self.provider.generate(
+                prompt=verify_prompt,
+                images=[screenshot_bytes],
+                temperature=0.0,
+            )
+
+            result = response.strip().upper()
+            if "NOT_DONE" in result:
+                log_action(self.task_id, "warning", "End-of-task verification: screen does not confirm completion")
+                return "not_done"
+            return "done"
+
+        except Exception as e:
+            print(f"End-of-task verification skipped: {e}")
+            return "done"  # Don't block on verification failure
+

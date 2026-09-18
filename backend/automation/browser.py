@@ -893,7 +893,7 @@ class BrowserAutomation:
             self._page = pages[index]
             await self._page.bring_to_front()
             return f"Switched to tab {index}: {self._page.url}"
-        return f"Tab index {index} out of range (have {len(pages)} tabs)"
+        return f"Failed: Tab index {index} out of range (have {len(pages)} tabs)"
 
     async def close_tab(self) -> str:
         """Close the current tab and switch to the previous one."""

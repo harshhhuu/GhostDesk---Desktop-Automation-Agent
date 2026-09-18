@@ -199,7 +199,7 @@ class DesktopAutomation:
             target_path = Path(path).expanduser()
 
         if not target_path.exists():
-            return f"Folder not found: {path}"
+            return f"Failed: Folder not found: {path}"
 
         try:
             os.startfile(str(target_path))
@@ -235,7 +235,7 @@ class DesktopAutomation:
                 )
                 if result.returncode == 0:
                     return f"Closed window: {name}"
-                return f"Could not find process: {name}"
+                return f"Failed: Could not find process: {name}"
         except Exception as e:
             return f"Failed to close {name}: {e}"
 
@@ -283,7 +283,7 @@ class DesktopAutomation:
                 ctypes.windll.user32.EnumWindows(WNDENUMPROC(enum_proc), 0)
 
             if not hwnds:
-                return f"No window found matching: {title}"
+                return f"Failed: No window found matching: {title}"
 
             hwnd = hwnds[0]
 
@@ -1211,9 +1211,12 @@ class DesktopAutomation:
 
     async def click_at(self, x: int, y: int) -> str:
         """Click at specific screen coordinates."""
-        import pyautogui
-        pyautogui.click(x, y)
-        return f"Clicked at ({x}, {y})"
+        try:
+            import pyautogui
+            pyautogui.click(x, y)
+            return f"Clicked at ({x}, {y})"
+        except Exception as e:
+            return f"Failed to click at ({x}, {y}): {e}"
 
     async def type_text(self, text: str) -> str:
         """Type text at the current cursor position."""
@@ -1234,10 +1237,13 @@ class DesktopAutomation:
 
     async def hotkey(self, keys: str) -> str:
         """Press a keyboard hotkey combination (e.g., 'ctrl+s', 'alt+f4', 'win+e')."""
-        import pyautogui
-        key_list = [k.strip().lower() for k in keys.split("+")]
-        pyautogui.hotkey(*key_list)
-        return f"Pressed hotkey: {keys}"
+        try:
+            import pyautogui
+            key_list = [k.strip().lower() for k in keys.split("+")]
+            pyautogui.hotkey(*key_list)
+            return f"Pressed hotkey: {keys}"
+        except Exception as e:
+            return f"Failed to press hotkey {keys}: {e}"
 
     async def take_screenshot(self) -> str:
         """Take a screenshot of the full desktop and return as base64."""
@@ -1287,7 +1293,7 @@ class DesktopAutomation:
         try:
             file_path = Path(path).expanduser()
             if not file_path.exists():
-                return f"File not found: {path}"
+                return f"Failed: File not found: {path}"
             content = file_path.read_text(encoding="utf-8", errors="replace")
             # Truncate very large files
             if len(content) > 5000:
@@ -1313,7 +1319,7 @@ class DesktopAutomation:
         file_path = Path(path).expanduser()
 
         if not file_path.exists():
-            return f"File not found: {path}"
+            return f"Failed: File not found: {path}"
 
         # Safety: block deletion of critical system paths
         critical_paths = ["C:\\Windows", "C:\\Program Files", "C:\\Users"]
@@ -1345,7 +1351,7 @@ class DesktopAutomation:
                 dir_path = Path(path).expanduser()
 
             if not dir_path.exists():
-                return f"Directory not found: {path}"
+                return f"Failed: Directory not found: {path}"
 
             entries = []
             for item in sorted(dir_path.iterdir()):
