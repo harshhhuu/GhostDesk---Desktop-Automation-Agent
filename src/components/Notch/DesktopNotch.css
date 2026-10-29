@@ -1,0 +1,357 @@
+/* ═══════════════════════════════════════════════════════════════
+   Desktop Notch — Sleek Micro-Capsule (Wispr Flow / Dynamic Island)
+   ═══════════════════════════════════════════════════════════════ */
+
+/* Standalone floating notch window resets (scoped so they never affect main app) */
+html:has(.desktop-notch),
+body:has(.desktop-notch) {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent !important;
+  overflow: hidden !important;
+}
+
+#root:has(.desktop-notch) {
+  width: 100%;
+  height: 100%;
+  background: transparent !important;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.desktop-notch {
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  background: #0d0e18;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  user-select: none;
+  cursor: pointer;
+  overflow: hidden;
+  position: relative;
+  transition: all 250ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  -webkit-app-region: no-drag;
+}
+
+.desktop-notch > * {
+  -webkit-app-region: no-drag;
+}
+
+/* ── 1. Idle State: Ultra-compact micro-pill ── */
+.desktop-notch-idle {
+  background: #0d0e18;
+  padding: 0 8px;
+  justify-content: center;
+}
+
+.dnotch-idle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.dnotch-icon-ghost {
+  color: #B8AEE0;
+  filter: drop-shadow(0 0 4px rgba(184, 174, 224, 0.5));
+  flex-shrink: 0;
+}
+
+.dnotch-brand {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.desktop-notch-idle:hover {
+  background: #171826;
+  border-color: rgba(184, 174, 224, 0.4);
+  box-shadow: 0 4px 16px rgba(139, 126, 200, 0.35);
+}
+
+/* ── 2. Thinking State ── */
+.desktop-notch-thinking {
+  background: #0d0e18;
+  padding: 0 10px;
+  border-color: rgba(167, 139, 250, 0.35);
+}
+
+.dnotch-thinking {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 10.5px;
+  font-weight: 500;
+  width: 100%;
+}
+
+.dnotch-spinner {
+  animation: dnotchSpin 1s linear infinite;
+  color: #A78BFA;
+  flex-shrink: 0;
+}
+
+.dnotch-thinking-text {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 10px;
+}
+
+/* ── 3. Active State (Compact pill while task runs in background) ── */
+.desktop-notch-active {
+  background: #0d0e18;
+  padding: 0 12px;
+  border-color: rgba(109, 203, 139, 0.35);
+}
+
+.dnotch-active {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  color: rgba(255, 255, 255, 0.95);
+  font-size: 11px;
+  position: relative;
+}
+
+.dnotch-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6DCB8B;
+  flex-shrink: 0;
+  box-shadow: 0 0 8px rgba(109, 203, 139, 0.9);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+.dnotch-step-badge {
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  font-weight: 700;
+  color: #6DCB8B;
+  background: rgba(109, 203, 139, 0.15);
+  padding: 1px 6px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.dnotch-desc {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: rgba(255, 255, 255, 0.95);
+  font-weight: 500;
+  font-size: 11px;
+}
+
+.dnotch-icon-dim {
+  color: rgba(255, 255, 255, 0.45);
+  flex-shrink: 0;
+}
+
+.desktop-notch-active:hover .dnotch-icon-dim {
+  color: rgba(255, 255, 255, 0.9);
+}
+
+/* ── Progress bar inside active pill ── */
+.dnotch-progress-track {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.dnotch-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #8B7EC8, #6DCB8B);
+  transition: width 350ms ease;
+}
+
+/* ── 4. Expanded State (Sleek mini live view on desktop) ── */
+.desktop-notch-expanded {
+  border-radius: 14px;
+  background: rgba(13, 14, 24, 0.98);
+  backdrop-filter: blur(20px);
+  border: 1px solid rgba(139, 126, 200, 0.3);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65), 0 0 16px rgba(139, 126, 200, 0.15);
+  flex-direction: column;
+  padding: 0;
+  align-items: stretch;
+  cursor: default;
+}
+
+.dnotch-expanded {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.dnotch-expanded-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.dnotch-live-tag {
+  font-size: 8.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #6DCB8B;
+  background: rgba(109, 203, 139, 0.15);
+  padding: 1px 5px;
+  border-radius: 9999px;
+}
+
+.dnotch-header-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dnotch-btn {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 10px;
+  font-weight: 500;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: all 150ms ease;
+}
+
+.dnotch-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: white;
+}
+
+.dnotch-close-btn {
+  padding: 2px 5px;
+}
+
+.dnotch-close-btn:hover {
+  background: rgba(239, 68, 68, 0.25);
+  color: #F87171;
+}
+
+.dnotch-expanded-body {
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+
+.dnotch-step-desc-expanded {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.85);
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.dnotch-screenshot-frame {
+  flex: 1;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  position: relative;
+  background: #080810;
+  cursor: pointer;
+  min-height: 110px;
+}
+
+.dnotch-screenshot-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dnotch-frame-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.dnotch-screenshot-frame:hover .dnotch-frame-overlay {
+  opacity: 1;
+}
+
+.dnotch-frame-overlay span {
+  font-size: 10px;
+  font-weight: 600;
+  color: white;
+  background: rgba(0, 0, 0, 0.75);
+  padding: 3px 8px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.dnotch-empty-stream {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 10px;
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 8px;
+  border: 1px dashed rgba(255, 255, 255, 0.08);
+}
+
+/* ── 5. Completed State ── */
+.desktop-notch-completed {
+  background: #0d0e18;
+  border-color: rgba(109, 203, 139, 0.4);
+  box-shadow: 0 4px 16px rgba(109, 203, 139, 0.25);
+  padding: 0 10px;
+}
+
+.dnotch-completed {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #6DCB8B;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+/* ── Animations ── */
+@keyframes dnotchSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 0.6; }
+  50% { opacity: 1; }
+}

@@ -25,7 +25,15 @@ from backend.db.database import (
     get_messages,
     log_action,
     create_task,
-    update_task_status
+    update_task_status,
+    upsert_user,
+    get_user,
+    create_conversation,
+    get_conversations,
+    get_conversation,
+    update_conversation,
+    delete_conversation,
+    get_messages_by_conversation
 )
 
 # Global active browser instance so browser persists across tasks
@@ -71,6 +79,13 @@ class AllSettingsPayload(BaseModel):
     no_auto_password: str = "true"
     ask_before_email: str = "true"
     chrome_profile: str = ""
+    fallback: str = "ollama"
+
+class AuthPayload(BaseModel):
+    uid: str
+    email: str
+    displayName: str = ""
+    photoURL: str = ""
 
 # --- REST Endpoints ---
 @app.get("/health")
@@ -96,6 +111,7 @@ def load_all_settings():
         "no_auto_password": get_setting("no_auto_password", "true"),
         "ask_before_email": get_setting("ask_before_email", "true"),
         "chrome_profile": get_setting("chrome_profile", ""),
+        "fallback": get_setting("fallback", "ollama"),
     }
 
 @app.post("/api/settings/all")
@@ -104,6 +120,8 @@ def save_all_settings(payload: AllSettingsPayload):
         set_setting("gemini_api_key", payload.apiKey)
     if payload.model:
         set_setting("model", payload.model)
+    if payload.fallback:
+        set_setting("fallback", payload.fallback)
     set_setting("confirm_delete", payload.confirm_delete)
     set_setting("no_auto_password", payload.no_auto_password)
     set_setting("ask_before_email", payload.ask_before_email)
@@ -168,6 +186,58 @@ async def get_live_screen():
         "screenshot_b64": context.get("screenshot_b64", ""),
     }
 
+# --- Auth Endpoints ---
+
+@app.post("/api/auth/login")
+def auth_login(payload: AuthPayload):
+    """Register or update user from Firebase auth."""
+    user = upsert_user(payload.uid, payload.email, payload.displayName, payload.photoURL)
+    return {"status": "success", "user": user}
+
+@app.get("/api/auth/user/{uid}")
+def get_user_info(uid: str):
+    """Get user info."""
+    user = get_user(uid)
+    if not user:
+        return {"status": "not_found"}
+    return {"status": "success", "user": user}
+
+# --- Conversation Endpoints ---
+
+@app.post("/api/conversations")
+def create_new_conversation(payload: dict):
+    """Create a new conversation."""
+    conv_id = payload.get("id", str(uuid.uuid4()))
+    user_id = payload.get("user_id", "local")
+    title = payload.get("title", "New Chat")
+    conv = create_conversation(conv_id, user_id, title)
+    return {"status": "success", "conversation": conv}
+
+@app.get("/api/conversations/{conv_id}/messages")
+def get_conversation_messages(conv_id: str):
+    """Get all messages for a conversation (MUST be defined before /api/conversations/{user_id})."""
+    messages = get_messages_by_conversation(conv_id)
+    return {"messages": messages}
+
+@app.get("/api/conversations/user/{user_id}")
+@app.get("/api/conversations/{user_id}")
+def list_conversations(user_id: str):
+    """List all conversations for a user."""
+    conversations = get_conversations(user_id)
+    return {"conversations": conversations}
+
+@app.put("/api/conversations/{conv_id}")
+def update_conv(conv_id: str, payload: dict):
+    """Update a conversation title."""
+    update_conversation(conv_id, title=payload.get("title"))
+    return {"status": "success"}
+
+@app.delete("/api/conversations/{conv_id}")
+def delete_conv(conv_id: str):
+    """Delete a conversation."""
+    delete_conversation(conv_id)
+    return {"status": "success"}
+
 # --- WebSocket Manager ---
 class ConnectionManager:
     def __init__(self):
@@ -208,14 +278,14 @@ _active_tasks: Dict[str, asyncio.Task] = {}
 
 # --- Real Task Execution Pipeline ---
 
-async def run_task(command: str, websocket: WebSocket):
+async def run_task(command: str, websocket: WebSocket, conversation_id: str = None):
     """Full AI pipeline: Plan → Launch Browser → Execute → Verify → Report."""
     task_id = f"task-{uuid.uuid4().hex[:8]}"
     create_task(task_id, command)
 
-    # Helper to send messages to this specific client
+    # Broadcast task events so both the main window and floating desktop notch update live
     async def send(msg):
-        await manager.send_json(msg, websocket)
+        await manager.broadcast(msg)
 
     # 1. Notify frontend — task started
     await send(create_envelope("task:start", {
@@ -232,7 +302,10 @@ async def run_task(command: str, websocket: WebSocket):
         from backend.context.screen_context import ScreenContext
 
         # Fetch recent chat context for conversational memory
-        history_rows = get_messages()
+        if conversation_id:
+            history_rows = get_messages_by_conversation(conversation_id)
+        else:
+            history_rows = get_messages()
         # Exclude the newly saved user message to get previous history
         history = [
             {"role": row["role"], "content": row["content"]}
@@ -322,15 +395,17 @@ async def run_task(command: str, websocket: WebSocket):
         # 6. Complete task with honest status
         update_task_status(task_id, exec_status, result=summary)
 
-        # Honest completion message based on actual execution outcome
+        # Honest completion message based on actual execution outcome (no contradictions)
         if exec_status == "completed":
             reply_content = f"I've completed your task: **\"{command}\"**!\n\n{summary}"
+        elif exec_status == "needs_confirmation":
+            reply_content = f"I've completed the planned steps for **\"{command}\"** (paused before payment/final confirmation):\n\n{summary}"
         elif exec_status == "partial":
-            reply_content = f"I partially completed your task: **\"{command}\"** — some steps couldn't be executed.\n\n{summary}"
+            reply_content = f"I executed your task with partial progress: **\"{command}\"**:\n\n{summary}"
         else:
-            reply_content = f"I was unable to complete your task: **\"{command}\"** — most steps failed.\n\n{summary}"
+            reply_content = f"I was unable to complete your task: **\"{command}\"**:\n\n{summary}"
 
-        save_message(str(uuid.uuid4()), "assistant", reply_content, task_id)
+        save_message(str(uuid.uuid4()), "assistant", reply_content, task_id, conversation_id=conversation_id)
 
         await send(create_envelope("task:complete", {
             "taskId": task_id,
@@ -342,7 +417,7 @@ async def run_task(command: str, websocket: WebSocket):
     except asyncio.CancelledError:
         log_action(task_id, "warning", "Task cancelled by user")
         update_task_status(task_id, "cancelled", result="Task stopped by user.")
-        save_message(str(uuid.uuid4()), "assistant", "⏹️ **Task stopped.** Execution was cancelled by user.", task_id)
+        save_message(str(uuid.uuid4()), "assistant", "⏹️ **Task stopped.** Execution was cancelled by user.", task_id, conversation_id=conversation_id)
         await send(create_envelope("task:complete", {
             "taskId": task_id,
             "status": "cancelled",
@@ -401,42 +476,50 @@ async def websocket_endpoint(websocket: WebSocket):
             
             print(f"Received message of type: {msg_type}")
             
-            if msg_type == "task:start":
-                command = payload.get("command", "")
-                save_message(message.get("id", str(uuid.uuid4())), "user", command)
-                # Run the task execution loop as background task
-                task_async = asyncio.create_task(run_task(command, websocket))
-                # Track for cancellation
-                task_id_ref = f"latest-{id(websocket)}"
-                _active_tasks[task_id_ref] = task_async
-                task_async.add_done_callback(lambda _: _active_tasks.pop(task_id_ref, None))
+            try:
+                if msg_type == "task:start":
+                    command = payload.get("command", "")
+                    conversation_id = payload.get("conversation_id")
+                    user_id = payload.get("user_id", "guest")
+                    save_message(message.get("id", str(uuid.uuid4())), "user", command, conversation_id=conversation_id, user_id=user_id)
+                    # Run the task execution loop as background task
+                    task_async = asyncio.create_task(run_task(command, websocket, conversation_id=conversation_id))
+                    # Track for cancellation
+                    task_id_ref = f"latest-{id(websocket)}"
+                    _active_tasks[task_id_ref] = task_async
+                    task_async.add_done_callback(lambda _: _active_tasks.pop(task_id_ref, None))
 
-            elif msg_type == "task:cancel":
-                task_id_ref = f"latest-{id(websocket)}"
-                task_async = _active_tasks.get(task_id_ref)
-                if task_async and not task_async.done():
-                    task_async.cancel()
+                elif msg_type == "task:cancel":
+                    task_id_ref = f"latest-{id(websocket)}"
+                    task_async = _active_tasks.get(task_id_ref)
+                    if task_async and not task_async.done():
+                        # Cancelling triggers asyncio.CancelledError inside run_task, which cleanly sends task:complete
+                        task_async.cancel()
+                    else:
+                        await manager.send_json(
+                            create_envelope("task:complete", {
+                                "taskId": payload.get("taskId", ""),
+                                "status": "cancelled",
+                                "summary": "⏹️ Task stopped.",
+                            }),
+                            websocket
+                        )
+                    
+                elif msg_type == "settings:update":
+                    api_key = payload.get("apiKey", "")
+                    if api_key:
+                        set_setting("gemini_api_key", api_key)
+                    if payload.get("model"):
+                        set_setting("model", payload["model"])
+                    for key in ["confirm_delete", "no_auto_password", "ask_before_email", "chrome_profile", "fallback"]:
+                        if key in payload:
+                            set_setting(key, payload[key])
                     await manager.send_json(
-                        create_envelope("task:complete", {
-                            "taskId": payload.get("taskId", ""),
-                            "summary": "⚠️ Task was cancelled by user.",
-                        }),
+                        create_envelope("status", {"state": "idle", "message": "Settings updated"}),
                         websocket
                     )
-                
-            elif msg_type == "settings:update":
-                api_key = payload.get("apiKey", "")
-                if api_key:
-                    set_setting("gemini_api_key", api_key)
-                if payload.get("model"):
-                    set_setting("model", payload["model"])
-                for key in ["confirm_delete", "no_auto_password", "ask_before_email", "chrome_profile"]:
-                    if key in payload:
-                        set_setting(key, payload[key])
-                await manager.send_json(
-                    create_envelope("status", {"state": "idle", "message": "Settings updated"}),
-                    websocket
-                )
+            except Exception as inner_err:
+                print(f"Error handling message {msg_type}: {inner_err}")
     except WebSocketDisconnect:
         manager.disconnect(websocket)
     except Exception as e:

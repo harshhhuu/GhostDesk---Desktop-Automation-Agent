@@ -13,6 +13,7 @@ def get_connection():
     if not hasattr(_local, 'conn') or _local.conn is None:
         _local.conn = sqlite3.connect(DB_PATH)
         _local.conn.row_factory = sqlite3.Row
+        _local.conn.execute("PRAGMA foreign_keys = ON")
     return _local.conn
 
 def init_db():
@@ -24,6 +25,12 @@ def init_db():
     with get_connection() as conn:
         with open(SCHEMA_PATH, 'r') as f:
             conn.executescript(f.read())
+        # Migration: add conversation_id to messages if it doesn't exist
+        try:
+            conn.execute("SELECT conversation_id FROM messages LIMIT 1")
+        except sqlite3.OperationalError:
+            conn.execute("ALTER TABLE messages ADD COLUMN conversation_id TEXT")
+            print("Migration: Added conversation_id column to messages table.")
         conn.commit()
     print("Database initialized successfully.")
 
@@ -46,16 +53,147 @@ def get_setting(key: str, default: Optional[str] = None) -> Optional[str]:
         row = cur.fetchone()
         return row['value'] if row else default
 
-# --- Message Helpers ---
+# --- User Helpers ---
 
-def save_message(msg_id: str, role: str, content: str, task_id: Optional[str] = None) -> None:
-    """Saves a chat message into the database."""
+def upsert_user(uid: str, email: str, display_name: str = "", photo_url: str = "") -> Dict[str, Any]:
+    """Creates or updates a user in the database."""
     with get_connection() as conn:
         conn.execute(
-            "INSERT INTO messages (id, role, content, task_id, created_at) VALUES (?, ?, ?, ?, ?)",
-            (msg_id, role, content, task_id, datetime.now().isoformat())
+            """INSERT INTO users (id, email, display_name, photo_url, last_login_at)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(id) DO UPDATE SET
+               email = excluded.email,
+               display_name = excluded.display_name,
+               photo_url = excluded.photo_url,
+               last_login_at = excluded.last_login_at""",
+            (uid, email, display_name, photo_url, datetime.now().isoformat())
         )
         conn.commit()
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM users WHERE id = ?", (uid,))
+        return dict(cur.fetchone())
+
+def get_user(uid: str) -> Optional[Dict[str, Any]]:
+    """Gets a user by ID."""
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM users WHERE id = ?", (uid,))
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+# --- Conversation Helpers ---
+
+def create_conversation(conv_id: str, user_id: str, title: str = "New Chat") -> Dict[str, Any]:
+    """Creates a new conversation, ensuring the user exists to satisfy foreign key constraint."""
+    now = datetime.now().isoformat()
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT id FROM users WHERE id = ?", (user_id,))
+        if not cur.fetchone():
+            cur.execute(
+                "INSERT OR IGNORE INTO users (id, email, display_name, created_at, last_login_at) VALUES (?, ?, ?, ?, ?)",
+                (user_id, f"{user_id}@ghostdesk.local" if "@" not in user_id else user_id, user_id, now, now)
+            )
+        cur.execute(
+            "INSERT OR REPLACE INTO conversations (id, user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (conv_id, user_id, title, now, now)
+        )
+        conn.commit()
+    return {"id": conv_id, "user_id": user_id, "title": title, "created_at": now, "updated_at": now}
+
+def get_conversations(user_id: str) -> List[Dict[str, Any]]:
+    """Gets all conversations for a user, ordered by most recent."""
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT * FROM conversations WHERE user_id = ? ORDER BY updated_at DESC",
+            (user_id,)
+        )
+        return [dict(row) for row in cur.fetchall()]
+
+def get_conversation(conv_id: str) -> Optional[Dict[str, Any]]:
+    """Gets a single conversation by ID."""
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM conversations WHERE id = ?", (conv_id,))
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+def update_conversation(conv_id: str, title: Optional[str] = None) -> None:
+    """Updates a conversation's title and updated_at timestamp."""
+    with get_connection() as conn:
+        if title is not None:
+            conn.execute(
+                "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
+                (title, datetime.now().isoformat(), conv_id)
+            )
+        else:
+            conn.execute(
+                "UPDATE conversations SET updated_at = ? WHERE id = ?",
+                (datetime.now().isoformat(), conv_id)
+            )
+        conn.commit()
+
+def delete_conversation(conv_id: str) -> None:
+    """Deletes a conversation and its messages."""
+    with get_connection() as conn:
+        conn.execute("DELETE FROM messages WHERE conversation_id = ?", (conv_id,))
+        conn.execute("DELETE FROM conversations WHERE id = ?", (conv_id,))
+        conn.commit()
+
+def get_messages_by_conversation(conv_id: str) -> List[Dict[str, Any]]:
+    """Gets all messages for a specific conversation."""
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at ASC",
+            (conv_id,)
+        )
+        return [dict(row) for row in cur.fetchall()]
+
+# --- Message Helpers ---
+
+def save_message(msg_id: str, role: str, content: str, task_id: Optional[str] = None, conversation_id: Optional[str] = None, user_id: str = "guest") -> None:
+    """Saves a chat message into the database, safely handling foreign key constraints."""
+    with get_connection() as conn:
+        cur = conn.cursor()
+        now = datetime.now().isoformat()
+        
+        # Ensure conversation exists if ID is provided
+        if conversation_id:
+            cur.execute("SELECT id FROM conversations WHERE id = ?", (conversation_id,))
+            if not cur.fetchone():
+                # Ensure user exists for foreign key
+                cur.execute("SELECT id FROM users WHERE id = ?", (user_id,))
+                if not cur.fetchone():
+                    cur.execute(
+                        "INSERT OR IGNORE INTO users (id, email, display_name, created_at, last_login_at) VALUES (?, ?, ?, ?, ?)",
+                        (user_id, "user@example.com", "User", now, now)
+                    )
+                cur.execute(
+                    "INSERT OR IGNORE INTO conversations (id, user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                    (conversation_id, user_id, "New Chat", now, now)
+                )
+
+        try:
+            cur.execute(
+                "INSERT INTO messages (id, role, content, task_id, conversation_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (msg_id, role, content, task_id, conversation_id, now)
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            # Fallback without conversation_id if FK fails
+            cur.execute(
+                "INSERT INTO messages (id, role, content, task_id, conversation_id, created_at) VALUES (?, ?, ?, ?, NULL, ?)",
+                (msg_id, role, content, task_id, now)
+            )
+            conn.commit()
+
+    if conversation_id:
+        try:
+            update_conversation(conversation_id)
+        except Exception:
+            pass
 
 def get_messages() -> List[Dict[str, Any]]:
     """Loads all chat messages sorted by created_at."""

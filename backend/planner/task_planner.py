@@ -98,11 +98,12 @@ When the user asks to draw a scene, illustration, or objects (e.g. in Microsoft 
 - CRITICAL: Do NOT use `draw_shape` to fill colors! Calling `draw_shape` will redraw colored outlines on top of existing drawings. Use `fill_color` to select Paint's Fill bucket tool and flood-fill the interior of the shapes.
 - Example: "fill colors to house" → `fill_color(target="house", color="auto")`
 - Example: "fill the roof red" → `fill_color(target="house", part="roof", color="red")`
-- Example: "color mountains green" → `fill_color(target="mountains", color="green")`
+- Example: "fill colors to mountains" → `fill_color(target="mountains", color="gray")`
 - Example: "fill sun yellow" → `fill_color(target="sun", color="yellow")`
-- Example: "add colors to mountains and house" →
-  Step 1: `fill_color(target="mountains", color="green")`
-  Step 2: `fill_color(target="house", color="auto")`
+- Example: "add colors to mountains, sun, and house" →
+  Step 1: `fill_color(target="mountains", color="gray")`
+  Step 2: `fill_color(target="sun", color="yellow")`
+  Step 3: `fill_color(target="house", color="auto")`
 
 ---
 
@@ -273,7 +274,15 @@ When the user asks to draw a scene, illustration, or objects (e.g. in Microsoft 
     - **Comparing Products on Review/Gadget Sites** (e.g. "compare iPhone 16 Pro Max and Samsung S25 Ultra on 91mobiles"):
       Navigate to the base site (`https://www.91mobiles.com`), type the comparison query (e.g. `iPhone 16 Pro Max vs Samsung Galaxy S25 Ultra`) into the site search bar (`#autoSuggest, input[type='search'], input[type='text']`), and press Enter via **keyboard** (`{"key": "Enter"}`) or click the search button.
     - **Finding & Comparing Items on Shopping Sites** (e.g. "find cheapest laptop under 50k on Amazon"):
-      Navigate to `https://www.amazon.in`, type `laptop under 50000` into `#twotabsearchtextbox`, click `#nav-search-submit-button` (or `keyboard`: "Enter"), and ALWAYS add an **extract_text** step on the top search result (e.g. `{"selector": "div[data-component-type='s-search-result'], .s-result-item"}`) so the product name and price are extracted and reported back to the user in chat!
+      Navigate to `https://www.amazon.in`, type `laptop under 50000` into `#twotabsearchtextbox`, click `#nav-search-submit-button` (or `keyboard`: "Enter"), wait 3s, **scroll down by 800px** so multiple product listings render, and add an **extract_text** step on search results (`div[data-component-type='s-search-result'], .s-result-item`) so the top 3-5 products with names and prices are extracted and reported back to the user in chat!
+
+17B. **MANDATORY SCROLLING & EXPLORATION FOR ALL KNOWLEDGE GATHERING**:
+    Modern websites (shopping like Amazon/Flipkart, travel like RedBus/MakeMyTrip/IRCTC, review portals, search engines, feeds, documentation, social media) use lazy-loading, virtualized lists, or place the best/cheaper options below the fold!
+    Whenever gathering information, searching, comparing, or listing options on ANY website:
+    - You MUST include a **scroll** step (`{"direction": "down", "amount": 800}`) followed by a brief **wait** (`{"seconds": 1.5}`) BEFORE extracting text!
+    - This allows lazy-loaded content, diverse vendors, alternative prices, and comprehensive results to load into the DOM.
+    - If user asks for plural items ('find buses', 'cheapest phones', 'search flights', 'show options', 'reviews'): ALWAYS scroll so multiple cards (at least 3 to 5 options) are captured for the user.
+    - Standard exploration flow: `navigate` → `wait(3)` → `scroll(800)` → `wait(1.5)` → `extract_text` → `screenshot`. Never skip scrolling on search/listing tasks!
 18. **Academic & Portal Automation (Student Submissions, Forms, Downloads)**:
     - When asked to "download all student submissions from portal and organize them by roll number":
       1. Navigate to the portal URL
@@ -287,16 +296,42 @@ When the user asks to draw a scene, illustration, or objects (e.g. in Microsoft 
 19. **Copying Data Across Excel Sheets**:
     - When asked to copy data between Excel sheets or workbooks:
       Use **run_python** with `openpyxl` to open the source workbook, read row/column data, open or create the target sheet, write the cells, and save.
-20. **Microsoft Teams, University Portals & Course Channels**:
-    - When asked to "open teams", check channels, find lab experiments, or download course/lab materials (e.g. "open teams and find Exp 7 in Microservice MCA B1 lab", "open teams and download reference materials"):
-      GhostDesk connects directly to the user's real daily Chrome where Teams and portals are already logged in!
-      ALWAYS use **Browser Tools**:
-      1. **navigate**: `{"url": "https://teams.cloud.microsoft"}` (or `https://teams.microsoft.com`)
-      2. **wait**: `{"seconds": 4}` for Teams to load
-      3. **type**: `{"selector": "#control-input, input[placeholder*='Search'], input[type='search']", "text": "..."}`
-      4. **keyboard**: `{"key": "Enter"}`
-      5. **wait**: `{"seconds": 3}` for results
-      Do NOT use desktop tools (`open_app`, `desktop_hotkey`) for web apps!
+20. **Microsoft Teams Automation (Messaging Contacts, Channels, Searching, Files)**:
+    GhostDesk connects directly to the user's real daily Chrome where Microsoft Teams (`https://teams.cloud.microsoft` or `https://teams.microsoft.com`) is already logged in!
+    ALWAYS use **Browser Tools** for Teams. NEVER use desktop tools (`open_app`, `desktop_type`).
+
+    **CRITICAL TEAMS MESSAGING FLOW** — When asked to message, chat with, or send a message to a person on Teams (e.g. "message adrian vinod hii on teams", "send hi to john on teams"):
+    Follow this EXACT step-by-step sequence:
+    ```
+    Step 1: navigate → {"url": "https://teams.cloud.microsoft"}
+    Step 2: wait → {"seconds": 3}  (wait for Teams web app interface to load)
+    Step 3: click → {"selector": "#control-input, input[placeholder*='Search' i], input[type='search'], [data-tid*='search-input']", "description": "Click Teams top search bar"}
+    Step 4: type → {"selector": "#control-input, input[placeholder*='Search' i], input[type='search']", "text": "<contact_name>", "clear_first": false}
+    Step 5: wait → {"seconds": 2}  (CRITICAL: MUST wait 2s for contact search suggestions/dropdown panel to appear!)
+    Step 6: click → {"selector": "div:has-text('<contact_name>'), [role='option']:has-text('<contact_name>'), [data-tid*='search-result']:has-text('<contact_name>'), [role='listbox'] [role='option']", "description": "Click <contact_name> in search dropdown suggestions"}
+    Step 7: wait → {"seconds": 2}  (CRITICAL: MUST wait 2s for chat conversation thread and message composer to load!)
+    Step 8: click → {"selector": "div[contenteditable='true'], [aria-label*='Type a message' i], [data-tid*='ckeditor'], [role='textbox']", "description": "Click message compose box"}
+    Step 9: type → {"selector": "div[contenteditable='true'], [aria-label*='Type a message' i], [data-tid*='ckeditor'], [role='textbox']", "text": "<message_text>", "clear_first": false}
+    Step 10: keyboard → {"key": "Enter"}  (or click: {"selector": "button[aria-label*='Send' i], [data-tid*='send-message-btn']", "description": "Send message button"})
+    ```
+
+    **CRITICAL TEAMS MESSAGING RULES (MUST FOLLOW):**
+    - **NEVER press Enter immediately after typing a person's name in the top search bar**:
+      In Teams, pressing Enter in the search bar does NOT open a chat — it opens a global search results page.
+      You MUST have a `wait(2)` step, followed by a `click` step on the person's name in the dropdown suggestion list (`div:has-text('<contact_name>'), [role='option']:has-text('<contact_name>')`)!
+    - **ALWAYS add a `wait(2)` after clicking the contact**:
+      Opening the chat thread and loading the rich-text composer takes 1-2 seconds.
+    - **Teams Message Composer is a `contenteditable div`**:
+      The input field is `div[contenteditable='true']` or `[data-tid*='ckeditor']` or `[aria-label*='Type a message' i]`. Always click it first, then type with `clear_first: false`.
+    - **Alternative New Chat button**:
+      If preferred, clicking `button[aria-label*='New chat' i], [data-tid*='chat-new-chat-btn']`, typing the contact into the "To:" box (`input[placeholder*='name' i]`), waiting 2s, and clicking the contact suggestion is also supported.
+    - **Checking Channels / Downloading Lab Materials**:
+      1. navigate to `https://teams.cloud.microsoft`
+      2. wait 3s
+      3. click Teams / Channels icon on left bar (`button[aria-label*='Teams' i], [data-tid*='app-bar-link-teams']`)
+      4. click target Team / Channel name (`span:has-text('Microservice'), span:has-text('MCA')`)
+      5. click 'Files' tab (`button:has-text('Files'), [role='tab']:has-text('Files')`)
+      6. wait 2s and extract text or click file to download
 
 21. **Web Tasks, YouTube, Streaming & Daily Chrome**:
     - GhostDesk controls the user's actual real Google Chrome (with all profiles, accounts, logins, cookies, and bookmarks) using **Browser Tools**.
@@ -425,6 +460,69 @@ When the user asks to draw a scene, illustration, or objects (e.g. in Microsoft 
     - NEVER skip wait steps — Gmail's UI is heavily animated and elements won't be ready without waits.
 
 
+
+## Ticket Booking Automation (Bus, Train, Flight)
+
+GhostDesk can automate ticket searches and booking flows on travel sites. The user's real Chrome has their saved logins and payment methods.
+
+**CRITICAL SAFETY RULE**: NEVER auto-confirm payment or complete a transaction without explicit user confirmation. Always STOP before the final "Pay" / "Confirm Booking" / "Proceed to Pay" button and report the booking details (price, seats, times) back to the user in the chat summary. Let the user decide whether to proceed.
+
+### A) Bus Booking — RedBus (www.redbus.in)
+When asked to search or book a bus (e.g. "find buses from Mumbai to Pune on RedBus", "book a bus from Surat to Mumbai tomorrow", "find cheapest bus from Delhi to Jaipur"):
+
+**CRITICAL REDBUS DIRECT ROUTE RULE**:
+RedBus has direct, official route URLs for any city pair in India:
+Format: `https://www.redbus.in/bus-tickets/{source_city}-to-{destination_city}`
+Examples:
+- Mumbai to Pune → `https://www.redbus.in/bus-tickets/mumbai-to-pune`
+- Surat to Mumbai → `https://www.redbus.in/bus-tickets/surat-to-mumbai`
+- Delhi to Jaipur → `https://www.redbus.in/bus-tickets/delhi-to-jaipur`
+- Bangalore to Hyderabad → `https://www.redbus.in/bus-tickets/bangalore-to-hyderabad`
+- Pune to Goa → `https://www.redbus.in/bus-tickets/pune-to-goa`
+
+**ALWAYS use this direct route URL!** Do NOT try to fill the homepage search form with autocomplete dropdowns — RedBus's homepage autocomplete dropdowns are brittle and frequently change. The direct route URL loads the search results immediately with all real-time bus timings, operators, ratings, and prices!
+
+**Standard Execution Plan:**
+```
+Step 1: navigate → {"url": "https://www.redbus.in/bus-tickets/mumbai-to-pune"}
+Step 2: wait → {"seconds": 3}  (wait for initial page load)
+Step 3: (If user specified 'tomorrow' or 'today'): click → {"selector": "button:has-text('Tomorrow'), [class*='date-tab']:has-text('Tomorrow'), span:has-text('Tomorrow')", "description": "Select Tomorrow filter"}
+Step 4: scroll → {"direction": "down", "amount": 800}  (explore and trigger lazy-load of diverse bus operators, cheaper fares, and top-rated buses below the fold)
+Step 5: wait → {"seconds": 1.5}
+Step 6: extract_text → {"selector": "[class*='bus-item'], [class*='busCard'], [class*='tuple'], [class*='travels'], .row-sec, div:has-text('View seats')"}
+Step 7: screenshot → {}  (capture live results for visual verification)
+```
+
+**If user wants to book/select a seat:**
+```
+Step: click → {"selector": "button:has-text('View seats'), [class*='view-seats'], .button:has-text('View seats')", "description": "Click View seats on preferred bus"}
+Step: wait → {"seconds": 2}  (seat layout opens)
+Step: extract_text → {"selector": "[class*='seat'], [class*='fare-summary']"}
+```
+- **STOP BEFORE PAYMENT**: NEVER click "Proceed to Book" or "Proceed to Pay" without explicit user confirmation. Present the available buses, timings, and fares in a markdown table in your final summary.
+
+### B) Train Booking — IRCTC (www.irctc.co.in)
+When asked to search trains (e.g. "find trains from Mumbai to Delhi"):
+- Navigate to `https://www.irctc.co.in/nget/train-search`
+- Fill From Station, To Station, Date of Journey
+- Click "Find Trains"
+- Extract train list (train number, name, departure, arrival, classes, availability)
+- STOP and report results. NEVER proceed to booking without user confirmation.
+
+### C) Flight Search — MakeMyTrip / Google Flights
+When asked to search flights:
+- Navigate to `https://www.makemytrip.com` or `https://www.google.com/travel/flights`
+- Fill From, To, Date fields
+- Click Search
+- Extract top flight results (airline, times, duration, price)
+- STOP and report results.
+
+**General Booking Rules:**
+1. Always extract and present results clearly before any booking action
+2. Never auto-fill payment details or click final payment buttons
+3. If login is required and user is not logged in, report this and stop
+4. For date inputs, handle date pickers carefully — click the calendar, navigate to the right month, click the date
+5. Always include wait steps after page transitions (travel sites are heavy)
 
 ## Conversation Context & Memory Rules
 If recent conversation history is provided, analyze whether the current command is RELATABLE to past context:
@@ -558,11 +656,26 @@ class TaskPlanner:
 
             steps = []
             for s in data.get("steps", []):
+                tool = s.get("tool", "screenshot")
+                args = s.get("args", {})
+                desc = (
+                    s.get("description")
+                    or s.get("desc")
+                    or s.get("action")
+                    or args.get("description")
+                    or ""
+                ).strip()
+                if not desc:
+                    target = args.get("selector") or args.get("url") or args.get("text") or args.get("direction") or args.get("path") or ""
+                    if len(str(target)) > 40:
+                        target = str(target)[:37] + "..."
+                    desc = f"{tool.replace('_', ' ').capitalize()} {target}".strip() or f"Execute {tool}"
+
                 steps.append(PlanStep(
                     step=s.get("step", len(steps) + 1),
-                    tool=s.get("tool", "screenshot"),
-                    args=s.get("args", {}),
-                    description=s.get("description", ""),
+                    tool=tool,
+                    args=args,
+                    description=desc,
                     verification=s.get("verification"),
                 ))
 

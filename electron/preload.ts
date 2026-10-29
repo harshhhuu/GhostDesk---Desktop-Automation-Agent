@@ -7,17 +7,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   maximize: () => ipcRenderer.invoke('window:maximize'),
   close: () => ipcRenderer.invoke('window:close'),
 
-  // Python backend bridge (will be implemented in Phase 1 Week 2)
+  // Python backend bridge
   sendToBackend: (message: unknown) => ipcRenderer.invoke('backend:send', message),
   onBackendMessage: (callback: (data: unknown) => void) => {
-    ipcRenderer.on('backend:message', (_event, data) => callback(data))
-    return () => ipcRenderer.removeAllListeners('backend:message')
+    const handler = (_event: any, data: unknown) => callback(data)
+    ipcRenderer.on('backend:message', handler)
+    return () => ipcRenderer.removeListener('backend:message', handler)
   },
 
   // Status updates
   onStatusUpdate: (callback: (status: string) => void) => {
-    ipcRenderer.on('status:update', (_event, status) => callback(status))
-    return () => ipcRenderer.removeAllListeners('status:update')
+    const handler = (_event: any, status: string) => callback(status)
+    ipcRenderer.on('status:update', handler)
+    return () => ipcRenderer.removeListener('status:update', handler)
   },
 
   // Settings operations
@@ -26,8 +28,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Focus input bar (triggered by global hotkey Ctrl+Shift+G)
   onFocusInput: (callback: () => void) => {
-    ipcRenderer.on('focus-input', () => callback())
-    return () => ipcRenderer.removeAllListeners('focus-input')
-  }
-})
+    const handler = () => callback()
+    ipcRenderer.on('focus-input', handler)
+    return () => ipcRenderer.removeListener('focus-input', handler)
+  },
 
+  // Wispr Flow-style Desktop Notch controls
+  resizeNotch: (bounds: { width: number; height: number }) => ipcRenderer.invoke('notch:resize', bounds),
+  showMainWindow: () => ipcRenderer.invoke('window:show-main')
+})

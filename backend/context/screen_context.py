@@ -82,13 +82,13 @@ async def get_foreground_window_info() -> Dict[str, str]:
         }
 
 
-# Map process names to human-friendly app names
+# Map process names (lowercased) to human-friendly app names
 PROCESS_FRIENDLY_NAMES = {
     "mspaint.exe": "Microsoft Paint",
     "notepad.exe": "Notepad",
-    "WINWORD.EXE": "Microsoft Word",
-    "EXCEL.EXE": "Microsoft Excel",
-    "POWERPNT.EXE": "Microsoft PowerPoint",
+    "winword.exe": "Microsoft Word",
+    "excel.exe": "Microsoft Excel",
+    "powerpnt.exe": "Microsoft PowerPoint",
     "chrome.exe": "Google Chrome",
     "msedge.exe": "Microsoft Edge",
     "firefox.exe": "Mozilla Firefox",
@@ -98,15 +98,18 @@ PROCESS_FRIENDLY_NAMES = {
     "cmd.exe": "Command Prompt",
     "powershell.exe": "PowerShell",
     "wt.exe": "Windows Terminal",
-    "OUTLOOK.EXE": "Microsoft Outlook",
-    "Taskmgr.exe": "Task Manager",
+    "outlook.exe": "Microsoft Outlook",
+    "taskmgr.exe": "Task Manager",
     "snippingtool.exe": "Snipping Tool",
 }
 
 
 def get_friendly_app_name(process_name: str) -> str:
-    """Convert process name to a human-friendly name."""
-    return PROCESS_FRIENDLY_NAMES.get(process_name, process_name.replace(".exe", "").title())
+    """Convert process name to a human-friendly name (case-insensitive)."""
+    if not process_name:
+        return "Desktop"
+    p_lower = process_name.lower()
+    return PROCESS_FRIENDLY_NAMES.get(p_lower, process_name.replace(".exe", "").title())
 
 
 async def take_live_screenshot() -> Optional[str]:

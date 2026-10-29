@@ -26,6 +26,7 @@ export default function SettingsView() {
         const data = await res.json()
         if (data.apiKey) { setApiKey(data.apiKey); setLocalKey(data.apiKey) }
         if (data.model) setModel(data.model)
+        if (data.fallback) setFallback(data.fallback)
         if (data.confirm_delete !== undefined) setConfirmDelete(data.confirm_delete === 'true')
         if (data.no_auto_password !== undefined) setNoAutoPassword(data.no_auto_password === 'true')
         if (data.ask_before_email !== undefined) setAskBeforeEmail(data.ask_before_email === 'true')
@@ -82,6 +83,7 @@ export default function SettingsView() {
         no_auto_password: noAutoPassword ? 'true' : 'false',
         ask_before_email: askBeforeEmail ? 'true' : 'false',
         chrome_profile: chromeProfile,
+        fallback,
       })
     }
 
@@ -98,6 +100,7 @@ export default function SettingsView() {
             no_auto_password: noAutoPassword ? 'true' : 'false',
             ask_before_email: askBeforeEmail ? 'true' : 'false',
             chrome_profile: chromeProfile,
+            fallback,
           }),
         })
         savedViaIPC = true

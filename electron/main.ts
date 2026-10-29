@@ -1,8 +1,9 @@
-import { app, BrowserWindow, ipcMain, globalShortcut, Tray, Menu, nativeImage } from 'electron'
+import { app, BrowserWindow, ipcMain, globalShortcut, screen } from 'electron'
 import { join } from 'path'
+import { PythonBridge } from './python-bridge'
 
 let mainWindow: BrowserWindow | null = null
-let tray: Tray | null = null
+let notchWindow: BrowserWindow | null = null
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -40,13 +41,70 @@ function createWindow(): void {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
 
-  // Open devtools in development
+  // Open devtools in development (detached so it doesn't mess with layout)
   if (process.env.NODE_ENV === 'development') {
-    mainWindow.webContents.openDevTools({ mode: 'detach' })
+    // mainWindow.webContents.openDevTools({ mode: 'detach' })
   }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
 }
 
-import { PythonBridge } from './python-bridge'
+// ── Wispr Flow-style System Desktop Notch Window ──
+function createNotchWindow(): void {
+  const primaryDisplay = screen.getPrimaryDisplay()
+  const { width: screenWidth } = primaryDisplay.workAreaSize
+
+  // Ultra-compact, sleek micro-capsule
+  const initialWidth = 72
+  const initialHeight = 26
+  const x = Math.round((screenWidth - initialWidth) / 2)
+  const y = 0
+
+  notchWindow = new BrowserWindow({
+    width: initialWidth,
+    height: initialHeight,
+    x: x,
+    y: y,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: true,
+    hasShadow: false,
+    backgroundColor: '#00000000',
+    focusable: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    },
+    show: false
+  })
+
+  // Float above Windows apps on top of desktop screen
+  notchWindow.setAlwaysOnTop(true, 'status')
+  notchWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+
+  notchWindow.on('ready-to-show', () => {
+    notchWindow?.showInactive() // Show without stealing focus
+  })
+
+  // Load the renderer with ?view=notch
+  if (process.env.ELECTRON_RENDERER_URL) {
+    notchWindow.loadURL(`${process.env.ELECTRON_RENDERER_URL}?view=notch`)
+  } else {
+    notchWindow.loadFile(join(__dirname, '../renderer/index.html'), {
+      query: { view: 'notch' }
+    })
+  }
+
+  notchWindow.on('closed', () => {
+    notchWindow = null
+  })
+}
 
 const pythonBridge = new PythonBridge()
 
@@ -60,6 +118,34 @@ ipcMain.handle('window:maximize', () => {
   }
 })
 ipcMain.handle('window:close', () => mainWindow?.close())
+
+// Backend send message bridge
+ipcMain.handle('backend:send', async (_, message: unknown) => {
+  return { status: 'success', received: message }
+})
+
+// Bring main GhostDesk window to front
+ipcMain.handle('window:show-main', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  } else {
+    createWindow()
+  }
+})
+
+// Dynamically resize desktop notch bounds (smoothly expands on screen)
+ipcMain.handle('notch:resize', (_, { width, height }: { width: number; height: number }) => {
+  if (!notchWindow || notchWindow.isDestroyed()) return
+  const primaryDisplay = screen.getPrimaryDisplay()
+  const { width: screenWidth } = primaryDisplay.workAreaSize
+  const w = Math.max(Math.round(width), 60)
+  const h = Math.max(Math.round(height), 22)
+  const x = Math.round((screenWidth - w) / 2)
+  const y = 0
+  notchWindow.setBounds({ x, y, width: w, height: h })
+})
 
 // API Settings persistence IPC handlers
 ipcMain.handle('settings:save', async (_, apiKey: string) => {
@@ -91,6 +177,7 @@ app.whenReady().then(() => {
   pythonBridge.start()
   
   createWindow()
+  createNotchWindow()
 
   // Register global hotkey — brings GhostDesk up and focuses the input bar
   globalShortcut.register('CommandOrControl+Shift+G', () => {
@@ -106,6 +193,7 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow()
+      createNotchWindow()
     }
   })
 })
@@ -120,4 +208,3 @@ app.on('window-all-closed', () => {
     app.quit()
   }
 })
-

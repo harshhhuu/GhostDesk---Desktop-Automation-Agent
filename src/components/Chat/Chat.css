@@ -118,6 +118,46 @@
   margin-bottom: 4px;
 }
 
+/* ── Markdown Tables in Chat ── */
+.message-content table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: 12.5px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  display: table;
+}
+
+.message-content th {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-weight: 600;
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1.5px solid var(--border-light);
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.message-content td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-light);
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.message-content tr:last-child td {
+  border-bottom: none;
+}
+
+.message-content tr:hover td {
+  background: var(--accent-ultra-light);
+}
+
 /* ── Timestamp ── */
 .message-time {
   font-size: 11px;
@@ -252,8 +292,8 @@
 }
 
 .input-bar:focus-within {
-  border-color: var(--accent-light);
-  box-shadow: var(--shadow-glow);
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px rgba(139, 126, 200, 0.18), var(--shadow-sm);
 }
 
 .input-bar-icon {
@@ -264,8 +304,9 @@
 
 .input-bar-input {
   flex: 1;
-  border: none;
-  outline: none;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
   background: transparent;
   font-family: var(--font-sans);
   font-size: 14px;
@@ -274,6 +315,13 @@
   line-height: 1.5;
   max-height: 120px;
   padding: 2px 0;
+}
+
+.input-bar-input:focus,
+.input-bar-input:focus-visible {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 .input-bar-input::placeholder {

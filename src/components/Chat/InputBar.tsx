@@ -53,7 +53,7 @@ export default function InputBar() {
     }
   }, [])
 
-  const handleSend = useCallback(() => {
+  const handleSend = useCallback(async () => {
     const text = input.trim()
     if (!text || isTaskRunning) return
 
@@ -67,12 +67,63 @@ export default function InputBar() {
 
     setInput('')
 
-    // Send task command over WebSocket
+    // Send task command over WebSocket with conversation_id
     const wsSendMessage = useAppStore.getState().wsSendMessage
+    let conversationId = useAppStore.getState().activeConversationId
+    const user = useAppStore.getState().user
+    const userId = user?.uid || 'guest'
+
+    // If no conversation is active, auto-create one from the prompt
+    if (!conversationId) {
+      conversationId = `conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      const autoTitle = text.length > 36 ? text.substring(0, 36) + '...' : text
+      const newConv = {
+        id: conversationId,
+        user_id: userId,
+        title: autoTitle,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      }
+      useAppStore.getState().addConversation(newConv)
+      useAppStore.getState().setActiveConversation(conversationId)
+
+      try {
+        await fetch('http://127.0.0.1:8765/api/conversations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: conversationId, user_id: userId, title: autoTitle }),
+        })
+      } catch (err) {
+        console.error('Failed to pre-create conversation:', err)
+      }
+    }
+
+    let sent = false
     if (wsSendMessage) {
-      wsSendMessage('task:start', { command: text })
-    } else {
-      console.error("WebSocket is not connected")
+      sent = wsSendMessage('task:start', { command: text, conversation_id: conversationId, user_id: userId })
+    }
+    
+    if (!sent) {
+      addMessage({
+        id: `err-${Date.now()}`,
+        role: 'assistant',
+        content: "⚠️ **Connection Notice**: GhostDesk backend is currently reconnecting or busy. Please make sure the Python server is running, or wait a few seconds and send your message again.",
+        timestamp: new Date()
+      })
+    }
+
+    // Auto-update conversation title if it was "New Chat"
+    const convs = useAppStore.getState().conversations
+    const activeConv = convs.find(c => c.id === conversationId)
+    if (activeConv && activeConv.title === 'New Chat' && conversationId) {
+      const newTitle = text.length > 40 ? text.substring(0, 40) + '...' : text
+      useAppStore.getState().updateConversationTitle(conversationId, newTitle)
+      // Update in backend too
+      fetch(`http://127.0.0.1:8765/api/conversations/${conversationId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: newTitle }),
+      }).catch(console.error)
     }
 
     // Reset textarea height
@@ -182,4 +233,3 @@ export default function InputBar() {
     </div>
   )
 }
-

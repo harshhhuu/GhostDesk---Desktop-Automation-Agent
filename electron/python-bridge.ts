@@ -1,5 +1,6 @@
 import { spawn, ChildProcess } from 'child_process'
 import { join } from 'path'
+import { existsSync } from 'fs'
 import { app } from 'electron'
 
 export class PythonBridge {
@@ -13,18 +14,17 @@ export class PythonBridge {
       return
     }
 
-    const isDev = !app.isPackaged
     let pythonCmd = process.platform === 'win32' ? 'python' : 'python3'
-    let scriptPath = ''
-
-    if (isDev) {
-      // In development, resolve backend/main.py from workspace root
-      scriptPath = join(app.getAppPath(), 'backend/main.py')
-    } else {
-      // In production, we'd bundle it or run embedded python (configured in Phase 5)
-      // For now fallback to packaged dir path
-      scriptPath = join(process.resourcesPath, 'backend/main.py')
-    }
+    
+    // Robust search for backend/main.py across development and production
+    const possiblePaths = [
+      join(process.cwd(), 'backend', 'main.py'),
+      join(app.getAppPath(), 'backend', 'main.py'),
+      join(__dirname, '../../backend/main.py'),
+      join(__dirname, '../backend/main.py'),
+      join(process.resourcesPath, 'backend', 'main.py')
+    ]
+    const scriptPath = possiblePaths.find(p => existsSync(p)) || possiblePaths[0]
 
     console.log(`Spawning Python process: ${pythonCmd} ${scriptPath}`)
 
@@ -34,21 +34,24 @@ export class PythonBridge {
       stdio: 'pipe'
     })
 
-    // Capture stdout
-    this.pythonProcess.stdout?.on('data', (data) => {
-      console.log(`[Python Stdout]: ${data.toString().trim()}`)
-    })
+    const attachHandlers = (proc: ChildProcess) => {
+      proc.stdout?.on('data', (data) => {
+        console.log(`[Python Stdout]: ${data.toString().trim()}`)
+      })
 
-    // Capture stderr
-    this.pythonProcess.stderr?.on('data', (data) => {
-      console.error(`[Python Stderr]: ${data.toString().trim()}`)
-    })
+      proc.stderr?.on('data', (data) => {
+        console.error(`[Python Stderr]: ${data.toString().trim()}`)
+      })
 
-    // Handle process exits
-    this.pythonProcess.on('close', (code) => {
-      console.log(`Python process exited with code ${code}`)
-      this.pythonProcess = null
-    })
+      proc.on('close', (code) => {
+        console.log(`Python process exited with code ${code}`)
+        if (this.pythonProcess === proc) {
+          this.pythonProcess = null
+        }
+      })
+    }
+
+    attachHandlers(this.pythonProcess)
 
     this.pythonProcess.on('error', (err) => {
       console.error(`Failed to start Python process: ${err.message}`)
@@ -57,21 +60,20 @@ export class PythonBridge {
       if (pythonCmd === 'python') {
         console.log('Retrying with python3...')
         pythonCmd = 'python3'
-        this.pythonProcess = spawn(pythonCmd, [scriptPath], {
+        const retryProc = spawn(pythonCmd, [scriptPath], {
           env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONUTF8: '1' },
           stdio: 'pipe'
         })
-        // Re-wire all event handlers
-        this.pythonProcess.stdout?.on('data', (data) => console.log(`[Python Stdout]: ${data.toString().trim()}`))
-        this.pythonProcess.stderr?.on('data', (data) => console.error(`[Python Stderr]: ${data.toString().trim()}`))
-        this.pythonProcess.on('close', (code) => {
-          console.log(`Python process exited with code ${code}`)
-          this.pythonProcess = null
-        })
-        this.pythonProcess.on('error', (retryErr) => {
+        this.pythonProcess = retryProc
+        attachHandlers(retryProc)
+        retryProc.on('error', (retryErr) => {
           console.error(`Failed to start Python process (retry): ${retryErr.message}`)
-          this.pythonProcess = null
+          if (this.pythonProcess === retryProc) {
+            this.pythonProcess = null
+          }
         })
+      } else {
+        this.pythonProcess = null
       }
     })
   }

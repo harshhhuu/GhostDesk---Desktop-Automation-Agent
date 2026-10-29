@@ -1,4 +1,5 @@
 import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { Ghost, User, CheckCircle2, Circle, Loader2, Brain, ChevronDown } from 'lucide-react'
 import type { ChatMessage } from '../../stores/types'
 import './Chat.css'
@@ -34,14 +35,14 @@ export default function MessageBubble({ message, index }: Props) {
               <ChevronDown size={13} className="thinking-chevron" />
             </summary>
             <div className="thinking-body">
-              <Markdown>{message.reasoning}</Markdown>
+              <Markdown remarkPlugins={[remarkGfm]}>{message.reasoning}</Markdown>
             </div>
           </details>
         )}
 
         {/* Text content */}
         <div className="message-content">
-          <Markdown>{message.content}</Markdown>
+          <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown>
         </div>
 
         {/* Plan card */}
@@ -79,10 +80,11 @@ export default function MessageBubble({ message, index }: Props) {
 
         {/* Timestamp */}
         <div className="message-time">
-          {message.timestamp.toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit'
-          })}
+          {(() => {
+            if (!message.timestamp) return ''
+            const d = message.timestamp instanceof Date ? message.timestamp : new Date(message.timestamp)
+            return isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          })()}
         </div>
       </div>
 

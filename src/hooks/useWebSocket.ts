@@ -21,11 +21,13 @@ export function useWebSocket() {
     setThinking
   } = useAppStore();
 
-  const sendMessage = useCallback((type: string, payload: any) => {
+  const sendMessage = useCallback((type: string, payload: any): boolean => {
     if (ws.current?.readyState === WebSocket.OPEN) {
       ws.current.send(JSON.stringify({ type, payload }));
+      return true;
     } else {
       console.warn('WebSocket is not connected. Message not sent.');
+      return false;
     }
   }, []);
 

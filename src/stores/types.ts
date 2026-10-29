@@ -60,3 +60,20 @@ export interface MCPServer {
   description?: string
   builtIn?: boolean
 }
+
+// Auth & Conversation types
+
+export interface AuthUser {
+  uid: string
+  email: string
+  displayName: string
+  photoURL: string
+}
+
+export interface Conversation {
+  id: string
+  user_id: string
+  title: string
+  created_at: string
+  updated_at: string
+}

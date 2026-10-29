@@ -99,7 +99,11 @@ class GeminiProvider(LLMProvider):
                         contents=contents,
                         config=config,
                     )
-                    text = response.text or ""
+                    text = ""
+                    try:
+                        text = response.text or ""
+                    except Exception:
+                        pass
                     if not text and response.candidates and response.candidates[0].content:
                         parts = response.candidates[0].content.parts or []
                         text = "".join(getattr(p, "text", "") for p in parts if hasattr(p, "text"))

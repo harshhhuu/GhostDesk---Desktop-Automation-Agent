@@ -2,8 +2,16 @@
 GhostDesk Browser Automation — Playwright wrapper with DOM-first element discovery.
 
 Speed optimization: always try DOM selectors before vision.
-DOM/a11y (90%) → Vision fallback (8%) → Raw coordinates (2%)
+DOM/a11y (90%) -> Vision fallback (8%) -> Raw coordinates (2%)
 """
+
+import sys
+if sys.platform == "win32":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 import asyncio
 import base64
@@ -200,7 +208,7 @@ class BrowserAutomation:
         except Exception:
             pass
 
-    def _launch_chrome_with_debugging(self, chrome_profile: str = "") -> None:
+    async def _launch_chrome_with_debugging(self, chrome_profile: str = "") -> None:
         """Launch the user's real Chrome.exe with --remote-debugging-port.
         
         This enables Playwright to connect over CDP to the real browser
@@ -254,11 +262,11 @@ class BrowserAutomation:
 
         BrowserAutomation._chrome_launched_by_us = True
 
-        # Wait for CDP to become available
-        for attempt in range(15):
-            time.sleep(1)
+        # Non-blocking wait for CDP to become available
+        for attempt in range(30):
+            await asyncio.sleep(0.5)
             if self._is_cdp_available():
-                print(f"   Chrome CDP ready on port {self.CDP_PORT} (took {attempt + 1}s)")
+                print(f"   Chrome CDP ready on port {self.CDP_PORT} (took {(attempt + 1) * 0.5:.1f}s)")
                 return
         raise RuntimeError(f"Chrome did not open CDP port {self.CDP_PORT} within 15 seconds")
 
@@ -324,7 +332,7 @@ class BrowserAutomation:
 
         # ── Step 3: Launch Chrome with remote debugging ──
         try:
-            self._launch_chrome_with_debugging(chrome_profile)
+            await self._launch_chrome_with_debugging(chrome_profile)
         except Exception as e:
             print(f"Failed to launch Chrome with debugging: {e}")
             # Last resort: fall back to Playwright-managed browser
@@ -424,10 +432,13 @@ class BrowserAutomation:
         """
         try:
             await self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
-            await self.page.wait_for_load_state("networkidle", timeout=2000)
-        except Exception:
-            # networkidle can timeout on heavy pages — that's ok
-            pass
+            try:
+                await self.page.wait_for_load_state("networkidle", timeout=3000)
+            except Exception:
+                # networkidle can timeout on heavy dynamic pages — that's expected
+                pass
+        except Exception as e:
+            return f"Navigation failed to {url}: {e}"
 
         # Check for 404 / Page Not Found
         try:
@@ -551,19 +562,33 @@ class BrowserAutomation:
 
         # Strategy 3: Dropdown / Autocomplete suggestion matching (if open on page)
         try:
-            suggestions = self.page.locator(
+            suggestion_selectors = (
                 '[role="listbox"] [role="option"]:visible, '
+                '[role="option"]:visible, '
+                '[data-tid*="search-result"]:visible, '
                 '.autocomplete-suggestions div:visible, '
                 'ul.ui-autocomplete li:visible, '
                 '.search-suggestions li:visible, '
                 '.dropdown-menu li:visible, '
-                '.suggest-list li:visible'
+                '.suggest-list li:visible, '
+                'li[role="option"]:visible'
             )
+            suggestions = self.page.locator(suggestion_selectors)
             if await suggestions.count() > 0:
-                sug_first = suggestions.first
-                res = await _try_click(sug_first, "autocomplete suggestion dropdown")
-                if res:
-                    return res
+                # If we have keywords (like a contact name or option name), look for matching option first!
+                for kw in keywords:
+                    if len(kw) >= 3:
+                        by_kw = suggestions.filter(has_text=kw)
+                        if await by_kw.count() > 0:
+                            res = await _try_click(by_kw.first, f"autocomplete suggestion matching '{kw}'")
+                            if res:
+                                return res
+                # Otherwise click the first suggestion if selector/description indicated a suggestion
+                is_suggestion_intent = any(w in (description + " " + selector).lower() for w in ["suggest", "option", "result", "dropdown", "contact", "select"])
+                if is_suggestion_intent:
+                    res = await _try_click(suggestions.first, "autocomplete suggestion dropdown (first item)")
+                    if res:
+                        return res
         except Exception:
             pass
 
@@ -572,6 +597,27 @@ class BrowserAutomation:
             res = await _try_click(self.page.get_by_placeholder(s), f"placeholder '{s}'")
             if res:
                 return res
+
+        # Strategy 5: Chat / Message Composer fallback
+        is_msg_click = any(w in (selector + " " + description).lower() for w in ["message", "chat", "type a message", "composer", "ckeditor"])
+        if is_msg_click:
+            msg_els = self.page.locator(
+                'div[contenteditable="true"]:visible, '
+                '[role="textbox"]:visible, '
+                'div[data-tid*="ckeditor"]:visible, '
+                'div.ck-editor__editable:visible, '
+                'div[aria-label*="message" i]:visible, '
+                'div[aria-label*="Type" i]:visible, '
+                'textarea[placeholder*="message" i]:visible, '
+                'textarea:visible'
+            )
+            try:
+                if await msg_els.count() > 0:
+                    res = await _try_click(msg_els.first, "visible chat composer")
+                    if res:
+                        return res
+            except Exception:
+                pass
 
         return f"Failed to find element: {selector}"
 
@@ -597,6 +643,28 @@ class BrowserAutomation:
                 await el.scroll_into_view_if_needed(timeout=2000)
             except Exception:
                 pass
+
+            # Detect contenteditable or rich-text editors (Teams, Slack, WhatsApp, Gmail)
+            is_contenteditable = False
+            try:
+                is_contenteditable = await el.evaluate(
+                    "e => e.isContentEditable || e.getAttribute('contenteditable') === 'true' || "
+                    "e.getAttribute('role') === 'textbox' || e.classList.contains('ck-editor__editable')"
+                )
+            except Exception:
+                pass
+
+            if is_contenteditable:
+                try:
+                    await el.click(force=True, timeout=2000)
+                    if clear_first:
+                        await self.page.keyboard.press("Control+a")
+                        await self.page.keyboard.press("Backspace")
+                    await self.page.keyboard.type(text, delay=25)
+                    return f"Typed '{text}' into rich editor {selector} (via {strategy_name})"
+                except Exception:
+                    pass
+
             if clear_first:
                 try:
                     await el.fill("")
@@ -607,8 +675,9 @@ class BrowserAutomation:
             except Exception:
                 # Fallback to click + keyboard type if direct fill fails
                 await el.click(force=True, timeout=2000)
-                await self.page.keyboard.press("Control+a")
-                await self.page.keyboard.press("Backspace")
+                if clear_first:
+                    await self.page.keyboard.press("Control+a")
+                    await self.page.keyboard.press("Backspace")
                 await self.page.keyboard.type(text, delay=30)
             return f"Typed '{text}' into {selector} (via {strategy_name})"
 
@@ -664,9 +733,31 @@ class BrowserAutomation:
                 except Exception:
                     pass
 
-        # --- Strategy 6: Smart nth-visible-input ---
-        # Inspect both selector AND description for ordinal clues ('first', 'second', '1', '2')
-        target_index = self._detect_input_index(f"{selector} {description}")
+        # --- Strategy 6: Smart nth-visible-input / Message Composer Fallback ---
+        is_message_intent = any(w in (selector + " " + description).lower() for w in [
+            "message", "chat", "reply", "compose", "ckeditor", "contenteditable", "comment", "saying", "text box"
+        ])
+
+        if is_message_intent:
+            message_candidates = self.page.locator(
+                'div[contenteditable="true"]:visible, '
+                '[role="textbox"]:visible, '
+                'div[data-tid*="ckeditor"]:visible, '
+                'div.ck-editor__editable:visible, '
+                'div[aria-label*="message" i]:visible, '
+                'div[aria-label*="Type" i]:visible, '
+                'textarea[placeholder*="message" i]:visible, '
+                'textarea:visible'
+            )
+            try:
+                count = await message_candidates.count()
+                if count > 0:
+                    element = message_candidates.first
+                    return await _fill(element, f"visible message composer ({count} found)")
+            except Exception:
+                pass
+
+        # For normal form inputs (guarded so message intent never types into a search bar!)
         all_visible_inputs = self.page.locator(
             'input[type="text"]:visible, '
             'input[type="search"]:visible, '
@@ -674,27 +765,29 @@ class BrowserAutomation:
             'input[type=""]:visible, '
             'textarea:visible'
         )
-        try:
-            count = await all_visible_inputs.count()
-            if count > 0:
-                idx_to_use = target_index if (target_index >= 0 and target_index < count) else 0
-                element = all_visible_inputs.nth(idx_to_use)
-                return await _fill(element, f"visible input #{idx_to_use + 1} of {count}")
-        except Exception:
-            pass
+        if not is_message_intent:
+            target_index = self._detect_input_index(f"{selector} {description}")
+            try:
+                count = await all_visible_inputs.count()
+                if count > 0:
+                    idx_to_use = target_index if (target_index >= 0 and target_index < count) else 0
+                    element = all_visible_inputs.nth(idx_to_use)
+                    return await _fill(element, f"visible input #{idx_to_use + 1} of {count}")
+            except Exception:
+                pass
 
-        # --- Strategy 7: Click + keyboard type on any empty input ---
-        try:
-            count = await all_visible_inputs.count()
-            for idx in range(count):
-                el = all_visible_inputs.nth(idx)
-                val = await el.input_value(timeout=1000)
-                if not val.strip():
-                    await el.click(timeout=2000)
-                    await self.page.keyboard.type(text, delay=50)
-                    return f"Typed '{text}' into empty input #{idx + 1} (via keyboard fallback)"
-        except Exception:
-            pass
+            # --- Strategy 7: Click + keyboard type on any empty input ---
+            try:
+                count = await all_visible_inputs.count()
+                for idx in range(count):
+                    el = all_visible_inputs.nth(idx)
+                    val = await el.input_value(timeout=1000)
+                    if not val.strip():
+                        await el.click(timeout=2000)
+                        await self.page.keyboard.type(text, delay=50)
+                        return f"Typed '{text}' into empty input #{idx + 1} (via keyboard fallback)"
+            except Exception:
+                pass
 
         return f"Failed to find input: {selector}"
 
@@ -774,16 +867,107 @@ class BrowserAutomation:
         return -1
 
     async def extract_text(self, selector: str = "body") -> str:
-        """Extract text content from an element."""
+        """Extract text content from an element or collection of elements with resilient multi-card extraction and scroll awareness."""
         try:
             if selector == "body":
                 text = await self.page.inner_text("body")
-            else:
-                element = self.page.locator(selector).first
-                text = await element.inner_text(timeout=5000)
+                return text[:8000] if len(text) > 8000 else text
 
-            # Truncate to avoid huge payloads
-            return text[:3000] if len(text) > 3000 else text
+            # 1. Multi-element locator attempt (e.g. cards, list items, options)
+            try:
+                locator = self.page.locator(selector)
+                count = await locator.count()
+                if count > 1:
+                    items = []
+                    # Collect up to 8 distinct cards/options so user gets a rich comparison
+                    for i in range(min(count, 8)):
+                        try:
+                            t = await locator.nth(i).inner_text(timeout=1500)
+                            if t and t.strip():
+                                cleaned = t.strip()
+                                # Avoid exact duplicate cards
+                                if not any(cleaned[:30] == existing[:30] for existing in items):
+                                    items.append(cleaned)
+                        except Exception:
+                            continue
+                    if items:
+                        joined = "\n\n--- OPTION ---\n\n".join(items)
+                        return joined[:8000]
+                elif count == 1:
+                    text = await locator.first.inner_text(timeout=3000)
+                    if text and text.strip():
+                        return text[:8000] if len(text) > 8000 else text
+            except Exception:
+                pass
+
+            # 2. If comma-separated, try each sub-selector individually
+            if "," in selector:
+                for sub_sel in selector.split(","):
+                    sub_sel = sub_sel.strip()
+                    if not sub_sel:
+                        continue
+                    try:
+                        locator = self.page.locator(sub_sel)
+                        count = await locator.count()
+                        if count > 1:
+                            items = []
+                            for i in range(min(count, 8)):
+                                try:
+                                    t = await locator.nth(i).inner_text(timeout=1000)
+                                    if t and t.strip():
+                                        items.append(t.strip())
+                                except Exception:
+                                    continue
+                            if items:
+                                return "\n\n--- OPTION ---\n\n".join(items)[:8000]
+                        elif count == 1:
+                            text = await locator.first.inner_text(timeout=1500)
+                            if text and text.strip():
+                                return text[:8000] if len(text) > 8000 else text
+                    except Exception:
+                        continue
+
+            # 3. Smart travel / booking site fallback (e.g. RedBus, IRCTC, MakeMyTrip)
+            current_url = self.page.url.lower()
+            if "redbus" in current_url:
+                try:
+                    # Extract top bus results using JavaScript DOM query across all visible/loaded cards
+                    bus_data = await self.page.evaluate('''() => {
+                        const candidates = document.querySelectorAll(
+                            "[class*='bus-item'], [class*='busCard'], [class*='tuple'], [class*='travels'], .row-sec, div.clearfix"
+                        );
+                        const results = [];
+                        for (const el of candidates) {
+                            const text = el.innerText ? el.innerText.trim() : '';
+                            if (text && (text.includes('₹') || text.includes('View seats') || text.includes('Seats') || text.includes(':'))) {
+                                if (!results.some(r => r.substring(0, 35) === text.substring(0, 35))) {
+                                    results.push(text);
+                                }
+                            }
+                            if (results.length >= 8) break;
+                        }
+                        if (results.length > 0) {
+                            return results.join('\\n\\n--- BUS OPTION ---\\n\\n');
+                        }
+                        return '';
+                    }''')
+                    if bus_data and bus_data.strip():
+                        return bus_data[:8000]
+                except Exception:
+                    pass
+
+            # 4. General fallback: extract from main or body
+            main_el = self.page.locator("main, #root, #app, [role='main']").first
+            try:
+                text = await main_el.inner_text(timeout=2000)
+                if text and text.strip():
+                    return text[:8000] if len(text) > 8000 else text
+            except Exception:
+                pass
+
+            body_text = await self.page.inner_text("body")
+            return body_text[:8000] if len(body_text) > 8000 else body_text
+
         except Exception as e:
             return f"Failed to extract text: {e}"
 
@@ -880,6 +1064,8 @@ class BrowserAutomation:
 
     async def new_tab(self, url: str = "") -> str:
         """Open a new tab, optionally navigating to a URL."""
+        if not self.is_launched or not self._context:
+            return "Failed: Browser is not launched"
         new_page = await self._context.new_page()
         self._page = new_page
         if url:
@@ -888,6 +1074,8 @@ class BrowserAutomation:
 
     async def switch_tab(self, index: int = 0) -> str:
         """Switch to a tab by index (0-based)."""
+        if not self.is_launched or not self._context:
+            return "Failed: Browser is not launched"
         pages = self._context.pages
         if 0 <= index < len(pages):
             self._page = pages[index]
@@ -897,6 +1085,8 @@ class BrowserAutomation:
 
     async def close_tab(self) -> str:
         """Close the current tab and switch to the previous one."""
+        if not self.is_launched or not self._context or not self._page:
+            return "Failed: Browser is not launched"
         pages = self._context.pages
         if len(pages) <= 1:
             return "Cannot close the last remaining tab"

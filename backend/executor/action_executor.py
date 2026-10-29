@@ -148,9 +148,9 @@ class ActionExecutor:
             screenshot_b64 = None
             try:
                 # If it's a wait step, decide context based on previous step or just default to desktop
-                is_browser_tool = step.tool in BROWSER_TOOL_NAMES or (
-                    step.tool == "wait" and step.step > 1 and plan.steps[step.step - 2].tool in BROWSER_TOOL_NAMES
-                )
+                step_idx = plan.steps.index(step) if step in plan.steps else (step.step - 1)
+                prev_is_browser = (step_idx > 0 and plan.steps[step_idx - 1].tool in BROWSER_TOOL_NAMES)
+                is_browser_tool = step.tool in BROWSER_TOOL_NAMES or (step.tool == "wait" and prev_is_browser)
                 
                 if is_browser_tool and self.browser.is_launched:
                     screenshot_b64 = await self.browser.screenshot()
@@ -176,7 +176,12 @@ class ActionExecutor:
                 "screenshot": screenshot_b64,
             }))
 
-            results.append(f"- **Step {step.step}**: {step.description} — ✅ *Done*")
+            desc = (step.description or "").strip()
+            if not desc:
+                tool_name = step.tool.replace("_", " ").capitalize()
+                arg_val = list(step.args.values())[0] if step.args else ""
+                desc = f"{tool_name} {str(arg_val)[:40]}".strip() or f"Execute {step.tool}"
+            results.append(f"- **Step {step.step}**: {desc} — ✅ *Done*")
 
             # Small delay between steps for stability
             await asyncio.sleep(0.3)
@@ -190,19 +195,27 @@ class ActionExecutor:
             overall_status = "failed"
 
         # ── End-of-task verification (single Gemini vision call) ──
+        needs_review = False
         if overall_status != "failed":
             verification_result = await self._verify_task_completion(plan)
             if verification_result == "not_done":
-                # Vision says the task doesn't look complete
-                if overall_status == "completed":
-                    overall_status = "partial"
+                needs_review = True
 
-        # Build checklist with honest status label
-        status_label = {
-            "completed": "All steps completed",
-            "partial": "Partially completed — some steps failed",
-            "failed": "Failed — could not complete the task",
-        }[overall_status]
+        # Build checklist with honest status label (no contradiction!)
+        if failed_count == 0:
+            if needs_review:
+                overall_status = "needs_confirmation"
+                status_label = "All planned steps executed (Paused for review / confirmation)"
+            else:
+                overall_status = "completed"
+                status_label = "All steps completed successfully"
+        elif failed_count < total_steps:
+            overall_status = "partial"
+            status_label = f"Partially completed — {failed_count} step(s) had issues"
+        else:
+            overall_status = "failed"
+            status_label = "Failed — could not complete the task"
+
         checklist = f"### Execution Summary ({completed}/{total_steps} steps completed) — {status_label}\n\n" + "\n".join(results)
 
         # If data was collected from execution, synthesize a clear direct answer for the user
@@ -215,12 +228,20 @@ class ActionExecutor:
                 synthesis_prompt = (
                     f"The user asked: \"{plan.task}\"\n\n"
                     f"Here is the data collected from the execution:\n"
-                    f"```\n{combined_output[:6000]}\n```\n\n"
-                    f"Provide a clear, helpful, direct answer to the user's prompt using this data.\n"
-                    f"CRITICAL FORMATTING RULES:\n"
-                    f"- If you generate a Markdown table, you MUST put each row on its own separate line with a newline (\\n). NEVER concatenate table rows on the same line with ||. Every table row must be on its own line.\n"
-                    f"- Format lists, bullet points, or product comparisons with clean Markdown with proper line breaks.\n"
-                    f"- Do NOT include raw code logs, debug info, or unnecessary filler. Directly answer what the user asked for."
+                    f"```\n{combined_output[:8000]}\n```\n\n"
+                    f"Provide a clear, helpful, direct answer to the user's prompt using this data.\n\n"
+                    f"CRITICAL REQUIREMENTS:\n"
+                    f"1. MULTIPLE OPTIONS MANDATORY:\n"
+                    f"   - When presenting search results, travel options (buses, trains, flights), products (laptops, phones), hotel rooms, comparisons, or listings, you MUST present AT LEAST 3 to 5 distinct options from the collected data (or all available if fewer)!\n"
+                    f"   - NEVER summarize or show only 1 option when multiple options exist in the data. The user needs to compare their choices.\n\n"
+                    f"2. CLEAR STRUCTURED COMPARISON:\n"
+                    f"   - For each option, clearly display: Name/Operator/Brand, Price/Fare, Timing/Duration, Rating/Stars, Key features/Seats.\n"
+                    f"   - Use clean Markdown tables or a structured numbered list with bold labels.\n"
+                    f"   - If providing a Markdown table, you MUST put each row on its own separate line with a newline (\\n). NEVER concatenate table rows on the same line with ||.\n\n"
+                    f"3. HIGHLIGHT / RECOMMENDATION:\n"
+                    f"   - Briefly note which option is the cheapest, fastest, or highest rated for the user.\n\n"
+                    f"4. CONCISENESS:\n"
+                    f"   - Do NOT include raw code logs, debug info, or unnecessary filler. Directly answer what the user asked for."
                 )
                 answer = await self.provider.generate(
                     prompt=synthesis_prompt,

@@ -523,15 +523,16 @@ class DesktopAutomation:
 
                 elif "mountain" in sh or "peak" in sh:
                     s = max(sz, 100)
-                    span = max(int(cw * 0.75), s * 3)
+                    span = max(int(cw * 0.58), s * 2)
                     base_y = int(cy + s * 0.45)
-                    left_x = int(cx - span / 2)
-                    right_x = int(cx + span / 2)
+                    left_x = int(cx - span * 0.55)
+                    right_x = int(cx + span * 0.45)
 
                     peak1_x, peak1_y = int(left_x + span * 0.28), int(cy - s * 0.75)
                     peak2_x, peak2_y = int(left_x + span * 0.58), int(cy - s * 0.95)
                     peak3_x, peak3_y = int(left_x + span * 0.85), int(cy - s * 0.60)
 
+                    # Ridge is a fully closed polygon sealed across the bottom baseline
                     ridge = expand_stroke([
                         (left_x, base_y),
                         (int(left_x + span * 0.12), int(cy - s * 0.15)),
@@ -540,8 +541,9 @@ class DesktopAutomation:
                         (peak2_x, peak2_y),
                         (int(left_x + span * 0.72), int(cy - s * 0.10)),
                         (peak3_x, peak3_y),
-                        (right_x, base_y)
-                    ])
+                        (right_x, base_y),
+                        (left_x, base_y)
+                    ], closed=True)
                     contour1 = expand_stroke([(peak1_x, peak1_y), (int(peak1_x - span * 0.04), int(cy + s * 0.15)), (int(peak1_x - span * 0.08), base_y)])
                     contour2 = expand_stroke([(peak2_x, peak2_y), (int(peak2_x + span * 0.05), int(cy + s * 0.15)), (int(peak2_x + span * 0.03), base_y)])
                     contour3 = expand_stroke([(peak3_x, peak3_y), (int(peak3_x - span * 0.04), base_y)])
@@ -1162,11 +1164,10 @@ class DesktopAutomation:
                         filled_parts.append("house (roof: red, walls: yellow, door: brown)")
 
             elif "mountain" in target_lower or "peak" in target_lower:
-                col = "green" if color_lower == "auto" else color_lower
+                col = "gray" if color_lower == "auto" else color_lower
                 select_color(col)
-                # Click inside left slope and right slope
-                bucket_click(cx - int(cw * 0.14), cy + 20)
-                bucket_click(cx + int(cw * 0.10), cy + 20)
+                # Click inside the mountain polygon
+                bucket_click(cx - int(cw * 0.08), cy)
                 filled_parts.append(f"mountains in {col}")
 
             elif "sun" in target_lower:
