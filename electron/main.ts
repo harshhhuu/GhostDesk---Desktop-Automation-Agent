@@ -1,9 +1,23 @@
 import { app, BrowserWindow, ipcMain, globalShortcut, screen } from 'electron'
 import { join } from 'path'
+import { existsSync } from 'fs'
 import { PythonBridge } from './python-bridge'
 
 let mainWindow: BrowserWindow | null = null
 let notchWindow: BrowserWindow | null = null
+
+function getPreloadPath(): string {
+  const candidates = [
+    join(__dirname, '../preload/preload.js'),
+    join(__dirname, '../preload/index.js'),
+    join(__dirname, '../../preload/preload.js'),
+    join(__dirname, '../../preload/index.js')
+  ]
+  for (const c of candidates) {
+    if (existsSync(c)) return c
+  }
+  return join(__dirname, '../preload/preload.js')
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -20,7 +34,7 @@ function createWindow(): void {
     },
     backgroundColor: '#FAFBFE',
     webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
+      preload: getPreloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false
@@ -54,7 +68,7 @@ function createWindow(): void {
 // ── Wispr Flow-style System Desktop Notch Window ──
 function createNotchWindow(): void {
   const primaryDisplay = screen.getPrimaryDisplay()
-  const { width: screenWidth } = primaryDisplay.workAreaSize
+  const screenWidth = primaryDisplay.bounds.width
 
   // Ultra-compact, sleek micro-capsule
   const initialWidth = 72
@@ -76,7 +90,7 @@ function createNotchWindow(): void {
     backgroundColor: '#00000000',
     focusable: true,
     webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
+      preload: getPreloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false
@@ -139,7 +153,7 @@ ipcMain.handle('window:show-main', () => {
 ipcMain.handle('notch:resize', (_, { width, height }: { width: number; height: number }) => {
   if (!notchWindow || notchWindow.isDestroyed()) return
   const primaryDisplay = screen.getPrimaryDisplay()
-  const { width: screenWidth } = primaryDisplay.workAreaSize
+  const screenWidth = primaryDisplay.bounds.width
   const w = Math.max(Math.round(width), 60)
   const h = Math.max(Math.round(height), 22)
   const x = Math.round((screenWidth - w) / 2)

@@ -77,6 +77,11 @@ export function useWebSocket() {
 
           case 'task:plan':
             setThinking(false);
+            setTaskRunning(true);
+            setAgentStatus('working');
+            if (payload.steps && payload.steps.length > 0) {
+              setProgress(1, payload.steps.length, payload.steps[0].description || '');
+            }
             updateTask(payload.taskId, {
               status: 'running',
               plan: {
@@ -95,15 +100,21 @@ export function useWebSocket() {
 
           case 'task:step:start':
             {
+              setTaskRunning(true);
+              setAgentStatus('working');
+              setThinking(false);
               const state = useAppStore.getState();
               const task = state.tasks.find(t => t.id === payload.taskId);
+              const total = payload.totalSteps || (task?.plan?.steps?.length) || (state.totalSteps > 0 ? state.totalSteps : 1);
+              const desc = payload.description || (task?.plan?.steps?.[payload.stepIndex - 1]?.description) || '';
+              setProgress(payload.stepIndex, total, desc);
+
               if (task && task.plan) {
                 const newSteps = [...task.plan.steps];
                 const stepIdx = payload.stepIndex - 1;
                 if (newSteps[stepIdx]) {
                   newSteps[stepIdx] = { ...newSteps[stepIdx], status: 'running' };
                   updateTask(payload.taskId, { plan: { ...task.plan, steps: newSteps } });
-                  setProgress(payload.stepIndex, newSteps.length, newSteps[stepIdx].description);
                 }
               }
             }
@@ -111,6 +122,10 @@ export function useWebSocket() {
 
           case 'task:step:done':
             {
+              // Always update live screenshot for both main app and desktop notch
+              if (payload.screenshot) {
+                setLatestScreenshot(payload.screenshot);
+              }
               const state = useAppStore.getState();
               const task = state.tasks.find(t => t.id === payload.taskId);
               if (task && task.plan) {
@@ -123,10 +138,6 @@ export function useWebSocket() {
                   };
                   updateTask(payload.taskId, { plan: { ...task.plan, steps: newSteps } });
                 }
-              }
-              // Update LiveView screenshot
-              if (payload.screenshot) {
-                setLatestScreenshot(payload.screenshot);
               }
             }
             break;
@@ -150,7 +161,10 @@ export function useWebSocket() {
               error: payload.error,
               result: payload.summary
             });
-            setProgress(0, 0, '');
+            // Keep completed badge visible on notch for 4s before resetting
+            setTimeout(() => {
+              setProgress(0, 0, '');
+            }, 4000);
             break;
             
           case 'status':

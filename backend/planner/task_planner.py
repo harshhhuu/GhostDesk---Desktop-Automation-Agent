@@ -509,13 +509,38 @@ When asked to search trains (e.g. "find trains from Mumbai to Delhi"):
 - Extract train list (train number, name, departure, arrival, classes, availability)
 - STOP and report results. NEVER proceed to booking without user confirmation.
 
-### C) Flight Search — MakeMyTrip / Google Flights
-When asked to search flights:
-- Navigate to `https://www.makemytrip.com` or `https://www.google.com/travel/flights`
-- Fill From, To, Date fields
-- Click Search
-- Extract top flight results (airline, times, duration, price)
-- STOP and report results.
+### C) Flight Search — Google Flights / MakeMyTrip Direct Route (FAST & RELIABLE)
+When asked to search flights (e.g. "search for flights from Mumbai to Delhi on MakeMyTrip", "find flights from BOM to DEL", "cheapest flights to Bangalore"):
+
+**CRITICAL FLIGHT SEARCH DIRECT URL RULE**:
+Travel homepages (MakeMyTrip, Goibibo, EaseMyTrip) use complex anti-bot popups, multi-step autocomplete overlays, and readonly input fields that break automation.
+INSTEAD, ALWAYS USE DIRECT QUERY URLs:
+
+**Method 1 (Google Flights — Recommended for universal flight queries):**
+Format: `https://www.google.com/travel/flights?q=flights+from+{source_city}+to+{destination_city}`
+Examples:
+- Mumbai to Delhi → `https://www.google.com/travel/flights?q=flights+from+Mumbai+to+Delhi`
+- Bangalore to Goa → `https://www.google.com/travel/flights?q=flights+from+Bangalore+to+Goa`
+- Delhi to London → `https://www.google.com/travel/flights?q=flights+from+Delhi+to+London`
+This loads the EXACT live search results in 1 second with all airlines (IndiGo, Air India, Vistara, Akasa), live prices in INR, departure/arrival times, stops, and durations without ANY popups!
+
+**Method 2 (MakeMyTrip Direct Search URL):**
+If the user specifically asks for MakeMyTrip:
+Format: `https://www.makemytrip.com/flight/search?itinerary={SRC}-{DEST}-{DATE}&tripType=O&paxType=A-1_C-0_I-0&intl=false&cabinClass=E`
+(Use airport codes: BOM for Mumbai, DEL for Delhi, BLR for Bengaluru, CCU for Kolkata, MAA for Chennai, HYD for Hyderabad, GOI for Goa, PNQ for Pune, AMD for Ahmedabad. Date format: DD/MM/YYYY e.g. 05/11/2026)
+Example: `https://www.makemytrip.com/flight/search?itinerary=BOM-DEL-05/11/2026&tripType=O&paxType=A-1_C-0_I-0&intl=false&cabinClass=E`
+
+**Standard Execution Plan (Clean & Reliable):**
+```
+Step 1: navigate → {"url": "https://www.google.com/travel/flights?q=flights+from+Mumbai+to+Delhi"} (or direct MakeMyTrip search URL)
+Step 2: wait → {"seconds": 4}  (wait for flight listings to render)
+Step 3: scroll → {"direction": "down", "amount": 800}  (trigger lazy-load of diverse airlines and cheaper fares)
+Step 4: wait → {"seconds": 1.5}
+Step 5: extract_text → {"selector": "div[role='listitem'], .listingCard, .fli-list, .pI7iWe, .mR2B2e, body", "description": "Extract flight options, airlines, times, and prices"}
+Step 6: screenshot → {}  (capture live results for visual verification)
+```
+- Present AT LEAST 3 to 5 flight options with Airline, Departure/Arrival times, Duration, Stops, and Price in INR in a clean Markdown table.
+- NEVER invent or hallucinate flights if the page did not return results. Report results strictly as found.
 
 **General Booking Rules:**
 1. Always extract and present results clearly before any booking action

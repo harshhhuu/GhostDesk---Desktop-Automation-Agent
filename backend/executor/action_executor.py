@@ -165,22 +165,36 @@ class ActionExecutor:
                     pass
 
             # 5. Notify frontend — step complete
+            desc = (step.description or "").strip()
+            if not desc:
+                tool_name = step.tool.replace("_", " ").capitalize()
+                arg_val = list(step.args.values())[0] if step.args else ""
+                desc = f"{tool_name} {str(arg_val)[:40]}".strip() or f"Execute {step.tool}"
+
+            if not verified:
+                failed_count += 1
+                log_action(self.task_id, "warning", f"Step {step.step} verification failed: {desc}")
+                await self.send(_envelope("task:step:done", {
+                    "taskId": self.task_id,
+                    "stepIndex": step.step,
+                    "result": f"Verification failed: {result}",
+                    "verified": False,
+                    "status": "failed",
+                    "screenshot": screenshot_b64,
+                }))
+                results.append(f"- **Step {step.step}**: {desc} — ❌ *Verification failed*")
+                continue
+
             completed += 1
             log_action(self.task_id, "success", f"Completed: {step.description}")
             await self.send(_envelope("task:step:done", {
                 "taskId": self.task_id,
                 "stepIndex": step.step,
                 "result": result,
-                "verified": verified,
+                "verified": True,
                 "status": "completed",
                 "screenshot": screenshot_b64,
             }))
-
-            desc = (step.description or "").strip()
-            if not desc:
-                tool_name = step.tool.replace("_", " ").capitalize()
-                arg_val = list(step.args.values())[0] if step.args else ""
-                desc = f"{tool_name} {str(arg_val)[:40]}".strip() or f"Execute {step.tool}"
             results.append(f"- **Step {step.step}**: {desc} — ✅ *Done*")
 
             # Small delay between steps for stability
@@ -205,7 +219,7 @@ class ActionExecutor:
         if failed_count == 0:
             if needs_review:
                 overall_status = "needs_confirmation"
-                status_label = "All planned steps executed (Paused for review / confirmation)"
+                status_label = "⚠️ Planned steps executed, but screen verification shows task is NOT completed"
             else:
                 overall_status = "completed"
                 status_label = "All steps completed successfully"
@@ -241,13 +255,20 @@ class ActionExecutor:
                     f"3. HIGHLIGHT / RECOMMENDATION:\n"
                     f"   - Briefly note which option is the cheapest, fastest, or highest rated for the user.\n\n"
                     f"4. CONCISENESS:\n"
-                    f"   - Do NOT include raw code logs, debug info, or unnecessary filler. Directly answer what the user asked for."
+                    f"   - Do NOT include raw code logs, debug info, or unnecessary filler. Directly answer what the user asked for.\n\n"
+                    f"5. NO HALLUCINATIONS / STRICT GROUNDING:\n"
+                    f"   - You MUST ONLY report options, items, flights, prices, or details that are EXPLICITLY present in the collected data.\n"
+                    f"   - NEVER make up, invent, or assume typical airlines (e.g. IndiGo, Air India, Vistara), general prices, or sample options if they are not in the collected data.\n"
+                    f"   - If the collected data is empty, or only contains homepage/navigation text without actual search results, you MUST state honestly:\n"
+                    f"     'Could not find live search results on the page. The search was not completed or results did not load.'"
                 )
                 answer = await self.provider.generate(
                     prompt=synthesis_prompt,
                     temperature=0.2,
                 )
                 answer = answer.strip()
+                if needs_review:
+                    answer = f"> ⚠️ **Notice**: Visual verification detected that the task may not have completed successfully on screen.\n\n{answer}"
                 import re
                 answer = re.sub(r'\|\s*\|', '|\n|', answer)
                 return (overall_status, f"{answer}\n\n---\n\n{checklist}")
@@ -528,36 +549,62 @@ class ActionExecutor:
         Speed rule: DOM verification is instant (50ms), vision costs 1-2s.
         """
         hint = step.verification or ""
+        last_result = str(getattr(step, "last_result", "")).strip()
+
+        # Any explicit tool failure return is immediately not verified
+        if (last_result.lower().startswith("failed") or 
+            last_result.lower().startswith("error") or 
+            "not accepted" in last_result.lower()):
+            return False
 
         # Tool-specific DOM verification
         if step.tool == "navigate":
             # Check URL contains expected domain
             url = step.args.get("url", "")
-            if url:
+            if url and self.browser.is_launched:
                 from urllib.parse import urlparse
                 domain = urlparse(url).netloc
                 return await self.browser.verify_url_contains(domain)
 
         elif step.tool == "type":
-            # Check the input has the expected value
+            # Check the input has the expected value or last_result confirms fill
             selector = step.args.get("selector", "")
             text = step.args.get("text", "")
-            if selector and text:
+            if selector and text and self.browser.is_launched:
                 try:
-                    value = await self.browser.page.locator(selector).first.input_value(timeout=2000)
-                    return text.lower() in value.lower()
+                    clean_sel = self.browser._sanitize_selector(selector)
+                    for s in [clean_sel] + [s.strip() for s in clean_sel.split(",")]:
+                        loc = self.browser.page.locator(f"{s}:visible").first
+                        if await loc.count() > 0:
+                            try:
+                                val = await loc.input_value(timeout=1000)
+                                if text.lower() in val.lower():
+                                    return True
+                            except Exception:
+                                pass
+                            try:
+                                content = await loc.text_content(timeout=1000)
+                                if text.lower() in (content or "").lower():
+                                    return True
+                            except Exception:
+                                pass
                 except Exception:
                     pass
+            # If last_result explicitly says Typed, accept
+            return "typed '" in last_result.lower()
 
         elif step.tool == "click":
-            # Check if the click result indicates success (not a "Failed" return)
-            last_result = getattr(step, "last_result", "")
-            if isinstance(last_result, str) and last_result.lower().startswith("failed"):
-                return False
+            # If hint mentions checking url or popup
+            if "url" in hint.lower() and self.browser.is_launched:
+                for word in hint.split():
+                    if "." in word and len(word) > 3:
+                        return await self.browser.verify_url_contains(word)
             return True
 
-        elif step.tool in ("screenshot", "scroll", "wait", "keyboard"):
-            # These are always "successful" if no exception
+        elif step.tool == "extract_text":
+            return bool(last_result and len(last_result.strip()) > 0 and not last_result.lower().startswith("failed"))
+
+        elif step.tool in ("screenshot", "scroll", "wait", "keyboard", "keyboard_combo"):
             return True
 
         # Hint-based verification

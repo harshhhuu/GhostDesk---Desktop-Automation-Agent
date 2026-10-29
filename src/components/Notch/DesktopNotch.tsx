@@ -22,7 +22,31 @@ export default function DesktopNotch() {
   const [notchState, setNotchState] = useState<NotchState>('idle')
   const [isManuallyExpanded, setIsManuallyExpanded] = useState(false)
   const [showCompleted, setShowCompleted] = useState(false)
-  const [prevStepIndex, setPrevStepIndex] = useState(0)
+  const prevRunningRef = useRef(false)
+
+  // Ensure transparent background for frameless desktop notch
+  useEffect(() => {
+    document.documentElement.style.background = 'transparent'
+    document.body.style.background = 'transparent'
+    document.body.style.margin = '0'
+    document.body.style.padding = '0'
+    document.body.style.overflow = 'hidden'
+  }, [])
+
+  // Show completed state briefly after task finishes
+  useEffect(() => {
+    if (prevRunningRef.current && !isTaskRunning) {
+      setShowCompleted(true)
+      const timer = setTimeout(() => {
+        setShowCompleted(false)
+      }, 3500)
+      prevRunningRef.current = false
+      return () => clearTimeout(timer)
+    }
+    if (isTaskRunning) {
+      prevRunningRef.current = true
+    }
+  }, [isTaskRunning])
 
   // Determine notch state
   useEffect(() => {
@@ -39,21 +63,6 @@ export default function DesktopNotch() {
     }
   }, [isThinking, isTaskRunning, isManuallyExpanded, showCompleted])
 
-  // Show completed state briefly after task finishes
-  useEffect(() => {
-    if (agentStatus !== 'working' && !isTaskRunning && prevStepIndex > 0) {
-      setShowCompleted(true)
-      const timer = setTimeout(() => {
-        setShowCompleted(false)
-        setPrevStepIndex(0)
-      }, 3500)
-      return () => clearTimeout(timer)
-    }
-    if (currentStepIndex > 0) {
-      setPrevStepIndex(currentStepIndex)
-    }
-  }, [agentStatus, isTaskRunning, currentStepIndex])
-
   // Dynamically resize Electron floating window bounds to fit state smoothly
   useEffect(() => {
     if (!window.electronAPI?.resizeNotch) return
@@ -63,13 +72,13 @@ export default function DesktopNotch() {
         window.electronAPI.resizeNotch({ width: 72, height: 26 })
         break
       case 'thinking':
-        window.electronAPI.resizeNotch({ width: 260, height: 28 })
+        window.electronAPI.resizeNotch({ width: 280, height: 28 })
         break
       case 'active':
-        window.electronAPI.resizeNotch({ width: 340, height: 28 })
+        window.electronAPI.resizeNotch({ width: 360, height: 28 })
         break
       case 'expanded':
-        window.electronAPI.resizeNotch({ width: 380, height: 240 })
+        window.electronAPI.resizeNotch({ width: 400, height: 250 })
         break
       case 'completed':
         window.electronAPI.resizeNotch({ width: 140, height: 26 })

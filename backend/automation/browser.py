@@ -1,11 +1,19 @@
 """
-GhostDesk Browser Automation — Playwright wrapper with DOM-first element discovery.
+GhostDesk Browser Automation -- Playwright wrapper with DOM-first element discovery.
 
 Speed optimization: always try DOM selectors before vision.
 DOM/a11y (90%) -> Vision fallback (8%) -> Raw coordinates (2%)
 """
 
 import sys
+import os
+from pathlib import Path
+
+# Ensure backend package can be imported regardless of working directory
+_backend_parent = str(Path(__file__).resolve().parent.parent.parent)
+if _backend_parent not in sys.path:
+    sys.path.insert(0, _backend_parent)
+
 if sys.platform == "win32":
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -19,13 +27,30 @@ from typing import Optional, List, Dict, Any
 
 from playwright.async_api import async_playwright, Browser, BrowserContext, Page, Playwright
 
+try:
+    from backend.db.database import get_setting
+except (ImportError, ModuleNotFoundError):
+    try:
+        from ghostdesk.backend.db.database import get_setting
+    except (ImportError, ModuleNotFoundError):
+        def get_setting(key: str, default: Any = "") -> Any:
+            return default
+
+try:
+    from backend.config import APP_DATA_DIR
+except (ImportError, ModuleNotFoundError):
+    try:
+        from ghostdesk.backend.config import APP_DATA_DIR
+    except (ImportError, ModuleNotFoundError):
+        APP_DATA_DIR = Path.home() / ".ghostdesk"
+
 
 class BrowserAutomation:
     """Manages a real Chrome browser for automated task execution.
     
     Strategy: Connect to the user's actual Chrome via CDP (Chrome DevTools Protocol).
     This means GhostDesk controls the real Chrome with all cookies, logins, extensions,
-    and browsing history — completely undetectable by websites.
+    and browsing history -- completely undetectable by websites.
     """
 
     CDP_PORT = 9222
@@ -47,7 +72,7 @@ class BrowserAutomation:
     def is_launched(self) -> bool:
         return self._page is not None and not self._page.is_closed()
 
-    # ── Chrome Process Helpers ──
+    # --- Chrome Process Helpers ---
 
     @staticmethod
     def _is_chrome_running() -> bool:
@@ -274,19 +299,17 @@ class BrowserAutomation:
         """Launch browser by connecting to the user's real Chrome via CDP.
 
         Flow:
-        1. If Chrome is already running with CDP → attach directly
-        2. If Chrome is running WITHOUT CDP → kill it, relaunch with CDP, attach  
-        3. If Chrome is not running → launch with CDP, attach
+        1. If Chrome is already running with CDP -> attach directly
+        2. If Chrome is running WITHOUT CDP -> kill it, relaunch with CDP, attach  
+        3. If Chrome is not running -> launch with CDP, attach
 
         Result: Playwright controls the user's actual Chrome with all logins & cookies.
         """
         if self.is_launched:
             return
 
-        from backend.db.database import get_setting
-
         if headless is None:
-            headless = get_setting("browser_headless", "false").lower() == "true"
+            headless = str(get_setting("browser_headless", "false")).lower() == "true"
 
         # Determine which Chrome profile to use
         chrome_profile = get_setting("chrome_profile", "")
@@ -306,7 +329,7 @@ class BrowserAutomation:
 
         self._playwright = await async_playwright().start()
 
-        # ── Step 1: Try connecting to an already-running Chrome with CDP ──
+        # Step 1: Try connecting to an already-running Chrome with CDP
         if self._is_cdp_available():
             try:
                 self._browser = await self._playwright.chromium.connect_over_cdp(
@@ -325,12 +348,12 @@ class BrowserAutomation:
             except Exception as e:
                 print(f"CDP connect attempt failed ({e}), will relaunch Chrome...")
 
-        # ── Step 2: Kill existing Chrome (if running) and relaunch with CDP ──
+        # Step 2: Kill existing Chrome (if running) and relaunch with CDP
         if self._is_chrome_running():
-            print("⚠️  Chrome is running but without remote debugging. Restarting it with CDP enabled...")
+            print("[WARN] Chrome is running but without remote debugging. Restarting it with CDP enabled...")
             self._kill_chrome()
 
-        # ── Step 3: Launch Chrome with remote debugging ──
+        # Step 3: Launch Chrome with remote debugging
         try:
             await self._launch_chrome_with_debugging(chrome_profile)
         except Exception as e:
@@ -339,7 +362,7 @@ class BrowserAutomation:
             await self._launch_playwright_fallback(chrome_profile, headless)
             return
 
-        # ── Step 4: Connect via CDP ──
+        # Step 4: Connect via CDP
         try:
             self._browser = await self._playwright.chromium.connect_over_cdp(
                 f"http://127.0.0.1:{self.CDP_PORT}",
@@ -359,7 +382,7 @@ class BrowserAutomation:
 
     async def _launch_playwright_fallback(self, chrome_profile: str, headless: bool) -> None:
         """Last-resort fallback: use Playwright's managed browser if CDP fails entirely."""
-        from backend.config import APP_DATA_DIR
+        # APP_DATA_DIR is imported at top
         import os
 
         launch_args = [
@@ -393,7 +416,7 @@ class BrowserAutomation:
             self._page = self._context.pages[0]
         else:
             self._page = await self._context.new_page()
-        print("⚠️  Using Playwright fallback browser (logins may not be available)")
+        print("[WARN] Using Playwright fallback browser (logins may not be available)")
 
     async def close(self) -> None:
         """Disconnect from Chrome without killing it (user's browser stays open)."""
@@ -435,7 +458,7 @@ class BrowserAutomation:
             try:
                 await self.page.wait_for_load_state("networkidle", timeout=3000)
             except Exception:
-                # networkidle can timeout on heavy dynamic pages — that's expected
+                # networkidle can timeout on heavy dynamic pages -- that's expected
                 pass
         except Exception as e:
             return f"Navigation failed to {url}: {e}"
@@ -518,7 +541,7 @@ class BrowserAutomation:
                 pass
             return None
 
-        # Strategy 1: Direct CSS selector(s) — try visible instances first
+        # Strategy 1: Direct CSS selector(s) -- try visible instances first
         for s in sub_selectors:
             try:
                 res = await _try_click(self.page.locator(f"{s}:visible"), f"CSS ({s}:visible)")
@@ -555,10 +578,16 @@ class BrowserAutomation:
             if res:
                 return res
 
-            # General text match
-            res = await _try_click(self.page.get_by_text(kw, exact=False), f"text '{kw}'")
-            if res:
-                return res
+            # General text match -- only for meaningful keywords (not generic prepositions or stop words)
+            STOP_WORDS = {"from", "to", "in", "on", "at", "by", "for", "with", "about", "the", "a", "an", "and", "or", "of", "search", "into"}
+            if kw.lower() not in STOP_WORDS and len(kw) >= 3:
+                # Prefer clickable elements containing text
+                res = await _try_click(self.page.locator(f':is(button, a, [role="button"], label, li, td, span[onclick], div[onclick]):has-text("{kw}"):visible'), f"interactive text '{kw}'")
+                if res:
+                    return res
+                res = await _try_click(self.page.get_by_text(kw, exact=False), f"text '{kw}'")
+                if res:
+                    return res
 
         # Strategy 3: Dropdown / Autocomplete suggestion matching (if open on page)
         try:
@@ -665,6 +694,32 @@ class BrowserAutomation:
                 except Exception:
                     pass
 
+            # Check if element is readonly (common on travel sites like MakeMyTrip/Goibibo where clicking triggers an active overlay)
+            try:
+                is_readonly = await el.evaluate("e => e.readOnly || e.hasAttribute('readonly')")
+                if is_readonly:
+                    await el.click(force=True, timeout=2000)
+                    await asyncio.sleep(0.5)
+                    active_overlays = self.page.locator(
+                        'input.react-autosuggest__input:visible, '
+                        'input[placeholder*="To" i]:not([readonly]):visible, '
+                        'input[placeholder*="From" i]:not([readonly]):visible, '
+                        'input[type="text"]:not([readonly]):visible, '
+                        'input[type="search"]:not([readonly]):visible, '
+                        '[role="combobox"]:not([readonly]):visible'
+                    )
+                    if await active_overlays.count() > 0:
+                        active_el = active_overlays.first
+                        if clear_first:
+                            try:
+                                await active_el.fill("")
+                            except Exception:
+                                pass
+                        await active_el.fill(text)
+                        return f"Typed '{text}' into active input overlay (after clicking readonly {selector})"
+            except Exception:
+                pass
+
             if clear_first:
                 try:
                     await el.fill("")
@@ -672,14 +727,22 @@ class BrowserAutomation:
                     pass
             try:
                 await el.fill(text)
+                return f"Typed '{text}' into {selector} (via {strategy_name})"
             except Exception:
                 # Fallback to click + keyboard type if direct fill fails
-                await el.click(force=True, timeout=2000)
-                if clear_first:
-                    await self.page.keyboard.press("Control+a")
-                    await self.page.keyboard.press("Backspace")
-                await self.page.keyboard.type(text, delay=30)
-            return f"Typed '{text}' into {selector} (via {strategy_name})"
+                try:
+                    await el.click(force=True, timeout=2000)
+                    if clear_first:
+                        await self.page.keyboard.press("Control+a")
+                        await self.page.keyboard.press("Backspace")
+                    await self.page.keyboard.type(text, delay=30)
+                    val = await el.input_value(timeout=1000)
+                    if text.lower() in val.lower():
+                        return f"Typed '{text}' into {selector} (via {strategy_name})"
+                except Exception:
+                    pass
+
+            return f"Failed to type into {selector}: element did not accept text"
 
         # --- Strategy 1: Direct CSS selector(s) ---
         for s in sub_selectors:
@@ -795,9 +858,9 @@ class BrowserAutomation:
         """Extract meaningful text hints from a CSS selector string or description.
 
         Examples:
-            "input[placeholder='Second']"  → ['Second']
-            "input[placeholder='Phone 2'], #search_box2" → ['Phone 2', 'Second', 'search']
-            "Samsung Galaxy S25 Ultra" → ['Samsung Galaxy S25 Ultra']
+            "input[placeholder='Second']"  -> ['Second']
+            "input[placeholder='Phone 2'], #search_box2" -> ['Phone 2', 'Second', 'search']
+            "Samsung Galaxy S25 Ultra" -> ['Samsung Galaxy S25 Ultra']
         """
         import re
         hints = []
@@ -939,7 +1002,7 @@ class BrowserAutomation:
                         const results = [];
                         for (const el of candidates) {
                             const text = el.innerText ? el.innerText.trim() : '';
-                            if (text && (text.includes('₹') || text.includes('View seats') || text.includes('Seats') || text.includes(':'))) {
+                            if (text && (text.includes('\u20b9') || text.includes('Rs') || text.includes('View seats') || text.includes('Seats') || text.includes(':'))) {
                                 if (!results.some(r => r.substring(0, 35) === text.substring(0, 35))) {
                                     results.push(text);
                                 }
@@ -1120,7 +1183,7 @@ class BrowserAutomation:
             source = self.page.locator(from_selector).first
             target = self.page.locator(to_selector).first
             await source.drag_to(target, timeout=5000)
-            return f"Dragged {from_selector} → {to_selector}"
+            return f"Dragged {from_selector} -> {to_selector}"
         except Exception as e:
             return f"Drag and drop failed: {e}"
 
@@ -1144,7 +1207,7 @@ class BrowserAutomation:
         """Get all visible interactive elements on the page.
 
         Returns a list of elements with their selector, tag, text, and role.
-        This is used for DOM-first element finding — much faster than vision.
+        This is used for DOM-first element finding -- much faster than vision.
         """
         elements = await self.page.evaluate("""() => {
             const interactiveSelectors = 'a, button, input, select, textarea, [role="button"], [role="link"], [role="tab"], [onclick]';
