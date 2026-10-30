@@ -189,6 +189,59 @@ class OpenRouterProvider(LLMProvider):
         return data["choices"][0]["message"]["content"]
 
 
+# --- Local fallback ---
+
+class OllamaProvider(LLMProvider):
+    """Local Ollama provider selected by the offline fallback setting."""
+
+    def __init__(self, model: str = "llama3.2"):
+        self.model = model
+
+    async def generate(self, prompt: str, system_prompt: Optional[str] = None,
+                       images: Optional[List[bytes]] = None, json_mode: bool = False,
+                       temperature: float = 0.2) -> str:
+        import httpx
+
+        user_message: Dict[str, Any] = {"role": "user", "content": prompt}
+        if images:
+            user_message["images"] = [base64.b64encode(image).decode("ascii") for image in images]
+        messages = ([{"role": "system", "content": system_prompt}] if system_prompt else []) + [user_message]
+        body: Dict[str, Any] = {"model": self.model, "messages": messages, "stream": False,
+                                "options": {"temperature": temperature}}
+        if json_mode:
+            body["format"] = "json"
+
+        try:
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                response = await client.post("http://127.0.0.1:11434/api/chat", json=body)
+                response.raise_for_status()
+                content = response.json().get("message", {}).get("content", "")
+                if not content:
+                    raise RuntimeError("Ollama returned an empty response.")
+                return content
+        except httpx.ConnectError as exc:
+            raise RuntimeError("Ollama is not running at 127.0.0.1:11434. Start Ollama and install the configured model, then retry.") from exc
+
+
+class FallbackProvider(LLMProvider):
+    """Use a local provider if the configured online provider fails."""
+
+    def __init__(self, primary: LLMProvider, fallback: LLMProvider):
+        self.primary = primary
+        self.fallback = fallback
+
+    async def generate(self, prompt: str, system_prompt: Optional[str] = None,
+                       images: Optional[List[bytes]] = None, json_mode: bool = False,
+                       temperature: float = 0.2) -> str:
+        try:
+            return await self.primary.generate(prompt, system_prompt, images, json_mode, temperature)
+        except Exception as primary_error:
+            try:
+                return await self.fallback.generate(prompt, system_prompt, images, json_mode, temperature)
+            except Exception as fallback_error:
+                raise RuntimeError(f"AI provider failed ({primary_error}); Ollama fallback failed ({fallback_error}).") from fallback_error
+
+
 # --- Factory ---
 
 def get_provider(model_name: Optional[str] = None) -> LLMProvider:
@@ -198,7 +251,10 @@ def get_provider(model_name: Optional[str] = None) -> LLMProvider:
     """
     model = model_name or get_setting("model", None) or DEFAULT_MODEL
     api_key = get_setting("gemini_api_key", "")
+    fallback = get_setting("fallback", "ollama")
 
+    if not api_key and fallback == "ollama":
+        return OllamaProvider(get_setting("ollama_model", "llama3.2") or "llama3.2")
     if not api_key:
         raise ValueError("No API key configured. Set it in Settings → Gemini API Key.")
 
@@ -209,4 +265,7 @@ def get_provider(model_name: Optional[str] = None) -> LLMProvider:
         return OpenRouterProvider(api_key=openrouter_key, model=model)
     else:
         # Default to Gemini
-        return GeminiProvider(api_key=api_key, model=model)
+        primary = GeminiProvider(api_key=api_key, model=model)
+        if fallback == "ollama":
+            return FallbackProvider(primary, OllamaProvider(get_setting("ollama_model", "llama3.2") or "llama3.2"))
+        return primary

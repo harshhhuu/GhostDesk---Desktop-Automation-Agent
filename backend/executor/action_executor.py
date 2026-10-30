@@ -14,7 +14,7 @@ from datetime import datetime
 from backend.automation.browser import BrowserAutomation
 from backend.planner.task_planner import TaskPlan, PlanStep
 from backend.llm.provider import LLMProvider
-from backend.db.database import log_action, update_task_status
+from backend.db.database import get_setting, log_action, update_task_status
 from backend.utils import create_envelope
 
 
@@ -51,6 +51,10 @@ class ActionExecutor:
         total_steps = len(plan.steps)
         completed = 0
         failed_count = 0
+        payment_stop = False
+        payment_stop_reason = ""
+        email_stop = False
+        email_stop_reason = ""
         results = []
         collected_data = []
 
@@ -73,6 +77,10 @@ class ActionExecutor:
         )
 
         for step in plan.steps:
+            if await self._is_payment_page():
+                payment_stop = True
+                payment_stop_reason = "The payment page is open. GhostDesk stopped before payment submission."
+                break
             # 1. Notify frontend — step starting
             log_action(self.task_id, "action", f"Executing: {step.description}")
             await self.send(_envelope("task:step:start", {
@@ -84,6 +92,33 @@ class ActionExecutor:
 
             # 2. Execute the action
             try:
+                if self._requires_email_review(step):
+                    email_stop = True
+                    email_stop_reason = "Email sending is paused for your review. Check the recipients, subject, and message in Gmail, then send it yourself."
+                    await self.send(_envelope("task:step:done", {
+                        "taskId": self.task_id,
+                        "stepIndex": step.step,
+                        "result": email_stop_reason,
+                        "verified": False,
+                        "status": "blocked",
+                        "screenshot": None,
+                    }))
+                    results.append(f"- **Step {step.step}**: {step.description} — 🛡️ *Paused before sending for review.*")
+                    break
+                if self._is_final_payment_action(step):
+                    payment_stop = True
+                    payment_stop_reason = "GhostDesk blocked a final payment or booking submission action. Review the booking and complete payment yourself if you choose."
+                    await self.send(_envelope("task:step:done", {
+                        "taskId": self.task_id,
+                        "stepIndex": step.step,
+                        "result": payment_stop_reason,
+                        "verified": False,
+                        "status": "blocked",
+                        "screenshot": None,
+                    }))
+                    results.append(f"- **Step {step.step}**: {step.description} — 🛡️ *Stopped safely before payment.*")
+                    break
+
                 result = await self._run_tool(step.tool, step.args, step.description)
                 setattr(step, "last_result", result)
 
@@ -94,6 +129,7 @@ class ActionExecutor:
                     res_str.startswith("Failed") or
                     res_str.startswith("Error") or
                     res_str.startswith("BLOCKED") or
+                    res_lower.startswith(("unknown tool", "no url provided", "no selector provided", "no text provided", "no file path provided")) or
                     res_lower.startswith("could not") or
                     res_lower.startswith("unable to") or
                     "execution error" in res_lower or
@@ -172,6 +208,12 @@ class ActionExecutor:
                 desc = f"{tool_name} {str(arg_val)[:40]}".strip() or f"Execute {step.tool}"
 
             if not verified:
+                if await self._is_payment_page():
+                    verified = True
+                    payment_stop = True
+                    payment_stop_reason = "The booking is ready on the payment page. GhostDesk stopped before payment submission. Review the fare and complete payment yourself if you choose."
+
+            if not verified:
                 failed_count += 1
                 log_action(self.task_id, "warning", f"Step {step.step} verification failed: {desc}")
                 await self.send(_envelope("task:step:done", {
@@ -197,11 +239,19 @@ class ActionExecutor:
             }))
             results.append(f"- **Step {step.step}**: {desc} — ✅ *Done*")
 
+            if await self._is_payment_page():
+                payment_stop = True
+                payment_stop_reason = "The booking is ready on the payment page. GhostDesk stopped before payment submission. Review the fare and complete payment yourself if you choose."
+                results.append(f"- 🛡️ **Safe stop:** {payment_stop_reason}")
+                break
+
             # Small delay between steps for stability
             await asyncio.sleep(0.3)
 
         # ── Compute honest overall status ──
-        if failed_count == 0:
+        if payment_stop or email_stop:
+            overall_status = "needs_confirmation"
+        elif failed_count == 0:
             overall_status = "completed"
         elif failed_count < total_steps:
             overall_status = "partial"
@@ -210,16 +260,20 @@ class ActionExecutor:
 
         # ── End-of-task verification (single Gemini vision call) ──
         needs_review = False
-        if overall_status != "failed":
+        if overall_status not in ("failed", "needs_confirmation"):
             verification_result = await self._verify_task_completion(plan)
             if verification_result == "not_done":
                 needs_review = True
 
         # Build checklist with honest status label (no contradiction!)
-        if failed_count == 0:
+        if payment_stop:
+            status_label = "Stopped safely at the payment boundary"
+        elif email_stop:
+            status_label = "Paused before sending so you can review the email"
+        elif failed_count == 0:
             if needs_review:
                 overall_status = "needs_confirmation"
-                status_label = "⚠️ Planned steps executed, but screen verification shows task is NOT completed"
+                status_label = "❌ Final task verification failed"
             else:
                 overall_status = "completed"
                 status_label = "All steps completed successfully"
@@ -229,6 +283,13 @@ class ActionExecutor:
         else:
             overall_status = "failed"
             status_label = "Failed — could not complete the task"
+
+        if email_stop:
+            results.append(f"- 🛡️ **Review required:** {email_stop_reason}")
+        if needs_review:
+            results.append("- ❌ **Final task verification**: The requested outcome was not visible on screen; the task is incomplete.")
+        if payment_stop and not any("safe stop" in item.lower() or "stopped safely" in item.lower() for item in results):
+            results.append(f"- 🛡️ **Safe stop:** {payment_stop_reason}")
 
         checklist = f"### Execution Summary ({completed}/{total_steps} steps completed) — {status_label}\n\n" + "\n".join(results)
 
@@ -268,7 +329,7 @@ class ActionExecutor:
                 )
                 answer = answer.strip()
                 if needs_review:
-                    answer = f"> ⚠️ **Notice**: Visual verification detected that the task may not have completed successfully on screen.\n\n{answer}"
+                    answer = f"> ❌ **Task incomplete**: Final screen verification did not confirm the requested outcome. See the failed verification step in the execution summary.\n\n{answer}"
                 import re
                 answer = re.sub(r'\|\s*\|', '|\n|', answer)
                 return (overall_status, f"{answer}\n\n---\n\n{checklist}")
@@ -278,6 +339,57 @@ class ActionExecutor:
                 return (overall_status, f"{direct_output}\n\n---\n\n{checklist}")
 
         return (overall_status, checklist)
+
+    @staticmethod
+    def _requires_email_review(step: PlanStep) -> bool:
+        """Honor the default Gmail safety preference before an external send."""
+        if str(get_setting("ask_before_email", "true")).lower() != "true":
+            return False
+        if step.tool not in {"click", "keyboard", "keyboard_combo", "desktop_click", "desktop_hotkey"}:
+            return False
+        target = " ".join(str(value) for value in (
+            step.description, step.args.get("selector", ""),
+            step.args.get("text", ""), step.args.get("key", ""), step.args.get("keys", ""),
+        )).lower()
+        import re
+        return bool(re.search(r"\b(send|send email|send message|schedule send)\b", target))
+
+    @staticmethod
+    def _is_final_payment_action(step: PlanStep) -> bool:
+        """Block explicit final checkout submissions while allowing entry to payment."""
+        if step.tool not in {"click", "keyboard", "keyboard_combo", "desktop_click", "desktop_hotkey"}:
+            return False
+        target = " ".join(str(value) for value in (
+            step.description,
+            step.args.get("selector", ""),
+            step.args.get("text", ""),
+            step.args.get("key", ""),
+            step.args.get("keys", ""),
+        )).lower()
+        if any(phrase in target for phrase in ("proceed to payment", "continue to payment", "proceed to pay")):
+            return False
+        import re
+        if re.search(r"\bpay\b", target):
+            return True
+        final_actions = (
+            "pay now", "make payment", "confirm payment", "confirm and pay",
+            "submit payment", "complete payment", "pay securely", "place order",
+            "complete purchase", "upi pin", "enter otp", "verify otp",
+        )
+        return any(phrase in target for phrase in final_actions)
+
+    async def _is_payment_page(self) -> bool:
+        """Recognize checkout by URL without inspecting payment form data."""
+        if not self.browser.is_launched:
+            return False
+        try:
+            from urllib.parse import urlparse
+            path_parts = urlparse(await self.browser.get_current_url()).path.lower().split("/")
+            # Booking sites often call the passenger-details route "checkout".
+            # Stop only at the actual payment route so those details can be completed.
+            return any(part in path_parts for part in ("payment", "payments", "pay"))
+        except Exception:
+            return False
 
     async def _run_tool(self, tool: str, args: Dict[str, Any], description: str = "") -> str:
         """Route a tool to browser, desktop, or file handler."""

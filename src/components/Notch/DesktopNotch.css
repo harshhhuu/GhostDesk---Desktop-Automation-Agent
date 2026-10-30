@@ -46,7 +46,7 @@ body:has(.desktop-notch) {
 /* ── 1. Idle State: Ultra-compact micro-pill ── */
 .desktop-notch-idle {
   background: #0d0e18;
-  padding: 0 8px;
+  padding: 0 10px;
   justify-content: center;
 }
 
@@ -63,6 +63,18 @@ body:has(.desktop-notch) {
   flex-shrink: 0;
 }
 
+.dnotch-status-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #6DCB8B;
+  box-shadow: 0 0 8px rgba(109, 203, 139, 0.85);
+}
+
+.dnotch-status-dot.offline { background: #8990a5; box-shadow: 0 0 6px rgba(137, 144, 165, 0.6); }
+.dnotch-status-dot.error { background: #f87171; box-shadow: 0 0 7px rgba(248, 113, 113, 0.75); }
+
 .dnotch-brand {
   font-size: 10px;
   font-weight: 600;
@@ -78,9 +90,12 @@ body:has(.desktop-notch) {
 
 /* ── 2. Thinking State ── */
 .desktop-notch-thinking {
-  background: #0d0e18;
+  background: linear-gradient(110deg, #11101e, #29204a, #15152a, #11101e);
+  background-size: 240% 100%;
   padding: 0 10px;
   border-color: rgba(167, 139, 250, 0.35);
+  box-shadow: 0 4px 18px rgba(139, 92, 246, 0.35), 0 0 24px rgba(139, 92, 246, 0.18);
+  animation: dnotchThinkingGlow 3s ease-in-out infinite;
 }
 
 .dnotch-thinking {
@@ -334,6 +349,17 @@ body:has(.desktop-notch) {
   border-color: rgba(109, 203, 139, 0.4);
   box-shadow: 0 4px 16px rgba(109, 203, 139, 0.25);
   padding: 0 10px;
+  animation: dnotchCompletePulse 900ms ease-in-out 2;
+}
+
+.desktop-notch-completed.desktop-notch-result-review {
+  border-color: rgba(251, 191, 36, 0.55);
+  box-shadow: 0 4px 16px rgba(251, 191, 36, 0.2);
+}
+
+.desktop-notch-completed.desktop-notch-result-error {
+  border-color: rgba(248, 113, 113, 0.55);
+  box-shadow: 0 4px 16px rgba(248, 113, 113, 0.2);
 }
 
 .dnotch-completed {
@@ -345,6 +371,9 @@ body:has(.desktop-notch) {
   font-weight: 600;
 }
 
+.desktop-notch-result-review .dnotch-completed { color: #fbbf24; }
+.desktop-notch-result-error .dnotch-completed { color: #f87171; }
+
 /* ── Animations ── */
 @keyframes dnotchSpin {
   from { transform: rotate(0deg); }
@@ -354,4 +383,14 @@ body:has(.desktop-notch) {
 @keyframes pulse {
   0%, 100% { opacity: 0.6; }
   50% { opacity: 1; }
+}
+
+@keyframes dnotchThinkingGlow {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+@keyframes dnotchCompletePulse {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.45); }
 }

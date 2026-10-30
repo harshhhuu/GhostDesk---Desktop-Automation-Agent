@@ -179,6 +179,7 @@
 /* ── Icons ── */
 .step-icon-completed { color: var(--status-success); }
 .step-icon-failed { color: var(--status-error); }
+.step-icon-blocked { color: var(--accent-primary); }
 .step-icon-running { color: var(--accent-primary); }
 .step-icon-pending { color: var(--text-tertiary); }
 
@@ -188,6 +189,17 @@
   border-top: 1px solid var(--border-light);
   background: var(--bg-secondary);
 }
+
+.task-card-result {
+  padding: 10px 14px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-card-result.has-error { color: var(--status-error); }
 
 .task-card-time {
   font-size: 11px;

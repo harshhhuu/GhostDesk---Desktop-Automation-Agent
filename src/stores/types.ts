@@ -11,7 +11,7 @@ export interface PlanStep {
   tool: string
   args: Record<string, unknown>
   description: string
-  status: 'pending' | 'running' | 'completed' | 'failed'
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'blocked'
 }
 
 export interface TaskPlan {
@@ -34,7 +34,7 @@ export interface Task {
   id: string
   command: string
   plan?: TaskPlan
-  status: 'planning' | 'running' | 'completed' | 'failed' | 'cancelled'
+  status: 'planning' | 'running' | 'completed' | 'failed' | 'cancelled' | 'partial' | 'needs_confirmation'
   stepsTotal: number
   stepsCompleted: number
   result?: string

@@ -6,7 +6,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import datetime
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List, Dict, Any
@@ -33,7 +33,8 @@ from backend.db.database import (
     get_conversation,
     update_conversation,
     delete_conversation,
-    get_messages_by_conversation
+    get_messages_by_conversation,
+    get_tasks,
 )
 
 # Global active browser instance so browser persists across tasks
@@ -45,6 +46,18 @@ def get_active_browser():
         from backend.automation.browser import BrowserAutomation
         _active_browser = BrowserAutomation()
     return _active_browser
+
+
+def _safe_record_task_error(task_id: str, error: str) -> None:
+    """Keep UI error reporting alive even if task persistence is unavailable."""
+    try:
+        log_action(task_id, "error", error)
+    except Exception as db_error:
+        print(f"Could not write task error to action log: {db_error}")
+    try:
+        update_task_status(task_id, "failed", error=error)
+    except Exception as db_error:
+        print(f"Could not update failed task status: {db_error}")
 
 # --- Lifespan (replaces deprecated on_event) ---
 @asynccontextmanager
@@ -92,6 +105,10 @@ class AuthPayload(BaseModel):
 def health_check():
     return {"status": "healthy"}
 
+@app.get("/api/tasks")
+def list_tasks():
+    return {"tasks": get_tasks()}
+
 @app.get("/api/settings")
 def load_settings():
     api_key = get_setting("gemini_api_key", "")
@@ -116,12 +133,9 @@ def load_all_settings():
 
 @app.post("/api/settings/all")
 def save_all_settings(payload: AllSettingsPayload):
-    if payload.apiKey:
-        set_setting("gemini_api_key", payload.apiKey)
-    if payload.model:
-        set_setting("model", payload.model)
-    if payload.fallback:
-        set_setting("fallback", payload.fallback)
+    set_setting("gemini_api_key", payload.apiKey)
+    set_setting("model", payload.model or "gemini-3.5-flash")
+    set_setting("fallback", payload.fallback or "ollama")
     set_setting("confirm_delete", payload.confirm_delete)
     set_setting("no_auto_password", payload.no_auto_password)
     set_setting("ask_before_email", payload.ask_before_email)
@@ -276,13 +290,34 @@ manager = ConnectionManager()
 # Track active asyncio tasks for cancellation support
 _active_tasks: Dict[str, asyncio.Task] = {}
 
+
+@app.post("/api/command")
+async def submit_command(message: dict):
+    """HTTP bridge for trusted Electron callers; progress is broadcast over /ws."""
+    if message.get("type") != "task:start":
+        raise HTTPException(status_code=400, detail="Only task:start commands are supported.")
+    payload = message.get("payload") or {}
+    command = payload.get("command", "")
+    if not isinstance(command, str) or not command.strip():
+        raise HTTPException(status_code=400, detail="Enter a task before sending.")
+    task_ref = "http-bridge"
+    running_task = next((task for task in _active_tasks.values() if not task.done()), None)
+    if running_task and not running_task.done():
+        raise HTTPException(status_code=409, detail="A task is already running.")
+    conversation_id = payload.get("conversation_id")
+    user_id = payload.get("user_id", "guest")
+    save_message(message.get("id", str(uuid.uuid4())), "user", command,
+                 conversation_id=conversation_id, user_id=user_id)
+    task_async = asyncio.create_task(run_task(command, None, conversation_id=conversation_id))
+    _active_tasks[task_ref] = task_async
+    task_async.add_done_callback(lambda _: _active_tasks.pop(task_ref, None))
+    return {"status": "accepted"}
+
 # --- Real Task Execution Pipeline ---
 
 async def run_task(command: str, websocket: WebSocket, conversation_id: str = None):
     """Full AI pipeline: Plan → Launch Browser → Execute → Verify → Report."""
     task_id = f"task-{uuid.uuid4().hex[:8]}"
-    create_task(task_id, command)
-
     # Broadcast task events so both the main window and floating desktop notch update live
     async def send(msg):
         await manager.broadcast(msg)
@@ -294,6 +329,7 @@ async def run_task(command: str, websocket: WebSocket, conversation_id: str = No
     }))
 
     try:
+        create_task(task_id, command)
         # 2. Initialize LLM provider & load recent conversation context
         from backend.llm.provider import get_provider
         from backend.planner.task_planner import TaskPlanner
@@ -399,7 +435,7 @@ async def run_task(command: str, websocket: WebSocket, conversation_id: str = No
         if exec_status == "completed":
             reply_content = f"I've completed your task: **\"{command}\"**!\n\n{summary}"
         elif exec_status == "needs_confirmation":
-            reply_content = f"I've completed the planned steps for **\"{command}\"** (paused before payment/final confirmation):\n\n{summary}"
+            reply_content = f"I've completed the safe steps for **\"{command}\"** and paused for your review before the final action:\n\n{summary}"
         elif exec_status == "partial":
             reply_content = f"I executed your task with partial progress: **\"{command}\"**:\n\n{summary}"
         else:
@@ -428,40 +464,52 @@ async def run_task(command: str, websocket: WebSocket, conversation_id: str = No
     except UnicodeEncodeError as e:
         # Windows encoding issue — not an API key problem
         error_msg = f"Encoding error (Windows cp1252): {e}"
-        log_action(task_id, "error", error_msg)
-        update_task_status(task_id, "failed", error=error_msg)
+        _safe_record_task_error(task_id, error_msg)
+        summary = "Encoding error occurred. Please restart the app and retry."
+        try:
+            save_message(str(uuid.uuid4()), "assistant", summary, task_id, conversation_id=conversation_id)
+        except Exception as db_error:
+            print(f"Could not save task error message: {db_error}")
 
         await send(create_envelope("task:complete", {
             "taskId": task_id,
             "status": "failed",
             "error": error_msg,
-            "summary": f"Encoding error occurred. This is a known Windows issue and has been fixed. Please restart the app and try again.",
+            "summary": summary,
         }))
 
     except ValueError as e:
         # No API key configured
         error_msg = str(e)
-        log_action(task_id, "error", f"LLM error: {error_msg}")
-        update_task_status(task_id, "failed", error=error_msg)
+        _safe_record_task_error(task_id, f"LLM error: {error_msg}")
+        summary = f"Configuration error: {error_msg}"
+        try:
+            save_message(str(uuid.uuid4()), "assistant", summary, task_id, conversation_id=conversation_id)
+        except Exception as db_error:
+            print(f"Could not save task error message: {db_error}")
 
         await send(create_envelope("task:complete", {
             "taskId": task_id,
             "status": "failed",
             "error": error_msg,
-            "summary": f"**Configuration Error:** {error_msg}\n\nPlease set your Gemini API key in Settings.",
+            "summary": summary,
         }))
 
     except Exception as e:
         # Unexpected error
         error_msg = f"Task execution failed: {e}"
-        log_action(task_id, "error", error_msg)
-        update_task_status(task_id, "failed", error=str(e))
+        _safe_record_task_error(task_id, error_msg)
+        summary = f"**Error:** {error_msg}"
+        try:
+            save_message(str(uuid.uuid4()), "assistant", summary, task_id, conversation_id=conversation_id)
+        except Exception as db_error:
+            print(f"Could not save task error message: {db_error}")
 
         await send(create_envelope("task:complete", {
             "taskId": task_id,
             "status": "failed",
             "error": str(e),
-            "summary": f"**Error:** {error_msg}",
+            "summary": summary,
         }))
 
 @app.websocket("/ws")
@@ -470,22 +518,39 @@ async def websocket_endpoint(websocket: WebSocket):
     try:
         while True:
             data = await websocket.receive_text()
-            message = json.loads(data)
+            try:
+                message = json.loads(data)
+            except json.JSONDecodeError:
+                await manager.send_json(create_envelope("error", {"message": "Invalid message: expected JSON."}), websocket)
+                continue
+            if not isinstance(message, dict):
+                await manager.send_json(create_envelope("error", {"message": "Invalid message: expected an object."}), websocket)
+                continue
             msg_type = message.get("type")
             payload = message.get("payload", {})
+            if not isinstance(payload, dict):
+                await manager.send_json(create_envelope("error", {"message": "Invalid message payload: expected an object."}), websocket)
+                continue
             
             print(f"Received message of type: {msg_type}")
             
             try:
                 if msg_type == "task:start":
                     command = payload.get("command", "")
+                    if not isinstance(command, str) or not command.strip():
+                        await manager.send_json(create_envelope("task:rejected", {"error": "Enter a task before sending."}), websocket)
+                        continue
+                    task_id_ref = f"latest-{id(websocket)}"
+                    running_task = next((task for task in _active_tasks.values() if not task.done()), None)
+                    if running_task and not running_task.done():
+                        await manager.send_json(create_envelope("task:rejected", {"error": "A task is already running. Stop it before starting another."}), websocket)
+                        continue
                     conversation_id = payload.get("conversation_id")
                     user_id = payload.get("user_id", "guest")
                     save_message(message.get("id", str(uuid.uuid4())), "user", command, conversation_id=conversation_id, user_id=user_id)
                     # Run the task execution loop as background task
                     task_async = asyncio.create_task(run_task(command, websocket, conversation_id=conversation_id))
                     # Track for cancellation
-                    task_id_ref = f"latest-{id(websocket)}"
                     _active_tasks[task_id_ref] = task_async
                     task_async.add_done_callback(lambda _: _active_tasks.pop(task_id_ref, None))
 
@@ -520,6 +585,10 @@ async def websocket_endpoint(websocket: WebSocket):
                     )
             except Exception as inner_err:
                 print(f"Error handling message {msg_type}: {inner_err}")
+                try:
+                    await manager.send_json(create_envelope("error", {"message": f"Could not process {msg_type or 'message'}: {inner_err}"}), websocket)
+                except Exception:
+                    pass
     except WebSocketDisconnect:
         manager.disconnect(websocket)
     except Exception as e:

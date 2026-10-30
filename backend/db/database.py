@@ -229,10 +229,19 @@ def create_task(task_id: str, command: str) -> None:
 
 def update_task_status(task_id: str, status: str, result: Optional[str] = None, error: Optional[str] = None) -> None:
     """Updates the status and results/errors for a task."""
-    completed_at = datetime.now().isoformat() if status in ('completed', 'failed', 'cancelled') else None
+    completed_at = datetime.now().isoformat() if status in ('completed', 'failed', 'cancelled', 'partial', 'needs_confirmation') else None
     with get_connection() as conn:
         conn.execute(
             "UPDATE tasks SET status = ?, result = ?, error = ?, completed_at = ? WHERE id = ?",
             (status, result, error, completed_at, task_id)
         )
         conn.commit()
+
+def get_tasks(limit: int = 100) -> List[Dict[str, Any]]:
+    """Return recent task records for the Task History view."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, command, status, steps_total, steps_completed, result, error, started_at, completed_at "
+            "FROM tasks ORDER BY started_at DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [dict(row) for row in rows]

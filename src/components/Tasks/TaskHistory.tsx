@@ -1,5 +1,5 @@
-import { ClipboardList, CheckCircle2, XCircle, Loader2, Clock, ChevronDown, ChevronRight } from 'lucide-react'
-import { useState } from 'react'
+import { ClipboardList, CheckCircle2, XCircle, Loader2, Clock, ChevronDown, ChevronRight, ShieldCheck } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useAppStore } from '../../stores/appStore'
 import type { Task, PlanStep } from '../../stores/types'
 import '../LiveView/LiveView.css'
@@ -10,6 +10,7 @@ function StepStatusIcon({ status }: { status: PlanStep['status'] }) {
     case 'completed': return <CheckCircle2 size={14} className="step-icon-completed" />
     case 'failed': return <XCircle size={14} className="step-icon-failed" />
     case 'running': return <Loader2 size={14} className="step-icon-running spin" />
+    case 'blocked': return <ShieldCheck size={14} className="step-icon-blocked" />
     default: return <Clock size={14} className="step-icon-pending" />
   }
 }
@@ -21,6 +22,8 @@ function TaskCard({ task }: { task: Task }) {
     planning: { label: 'Planning', className: 'badge-planning' },
     running: { label: 'Running', className: 'badge-running' },
     completed: { label: 'Completed', className: 'badge-completed' },
+    partial: { label: 'Partial', className: 'badge-failed' },
+    needs_confirmation: { label: 'Needs confirmation', className: 'badge-planning' },
     failed: { label: 'Failed', className: 'badge-failed' },
     cancelled: { label: 'Cancelled', className: 'badge-cancelled' },
   }[task.status]
@@ -55,6 +58,12 @@ function TaskCard({ task }: { task: Task }) {
         </div>
       )}
 
+      {expanded && (task.error || task.result) && (
+        <div className={`task-card-result ${task.error ? 'has-error' : ''}`}>
+          {task.error ? <><strong>Error:</strong> {task.error}</> : task.result}
+        </div>
+      )}
+
       <div className="task-card-footer">
         <span className="task-card-time">
           {task.startedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -68,6 +77,34 @@ function TaskCard({ task }: { task: Task }) {
 
 export default function TaskHistory() {
   const tasks = useAppStore((s) => s.tasks)
+  const setTasks = useAppStore((s) => s.setTasks)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('http://127.0.0.1:8765/api/tasks')
+      .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json() })
+      .then((data) => {
+        if (cancelled || !Array.isArray(data.tasks)) return
+        const persisted: Task[] = data.tasks.map((task: any): Task => ({
+          id: task.id,
+          command: task.command,
+          status: ['planning', 'running', 'completed', 'failed', 'cancelled', 'partial', 'needs_confirmation'].includes(task.status)
+            ? task.status
+            : 'failed',
+          stepsTotal: task.steps_total || 0,
+          stepsCompleted: task.steps_completed || 0,
+          result: task.result || undefined,
+          error: task.error || undefined,
+          startedAt: new Date(task.started_at),
+          completedAt: task.completed_at ? new Date(task.completed_at) : undefined,
+        }))
+        const liveTasks = useAppStore.getState().tasks
+        const liveIds = new Set(liveTasks.map((task) => task.id))
+        setTasks([...liveTasks, ...persisted.filter((task) => !liveIds.has(task.id))])
+      })
+      .catch((error) => console.error('Failed to load task history:', error))
+    return () => { cancelled = true }
+  }, [setTasks])
 
   return (
     <div className="view-container">

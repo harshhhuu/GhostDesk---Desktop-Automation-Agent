@@ -15,6 +15,8 @@
   flex: 1;
   overflow-y: auto;
   padding: 24px 20px;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .chat-messages-inner {
@@ -23,6 +25,37 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.jury-demo-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 4px 42px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.jury-demo-card p {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.jury-demo-card button {
+  flex-shrink: 0;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--accent-primary);
+  color: var(--text-on-accent);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
 }
 
 /* ── Message Wrapper ── */
@@ -83,6 +116,20 @@
   font-size: 14px;
   line-height: 1.6;
   color: var(--text-primary);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.message-content * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.thinking-body {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .message-content p {
@@ -240,6 +287,11 @@
   text-decoration: line-through;
 }
 
+.plan-step-blocked .plan-step-icon,
+.plan-step-blocked {
+  color: var(--status-error);
+}
+
 .spin {
   animation: spin 1s linear infinite;
 }
@@ -315,6 +367,8 @@
   line-height: 1.5;
   max-height: 120px;
   padding: 2px 0;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .input-bar-input:focus,

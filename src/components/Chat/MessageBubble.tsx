@@ -1,6 +1,6 @@
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Ghost, User, CheckCircle2, Circle, Loader2, Brain, ChevronDown } from 'lucide-react'
+import { Ghost, User, CheckCircle2, Circle, Loader2, Brain, ChevronDown, XCircle } from 'lucide-react'
 import type { ChatMessage } from '../../stores/types'
 import './Chat.css'
 
@@ -60,6 +60,7 @@ export default function MessageBubble({ message, index }: Props) {
                     {step.status === 'running' && <Loader2 size={15} className="spin" />}
                     {step.status === 'pending' && <Circle size={15} />}
                     {step.status === 'failed' && <span className="plan-step-failed">✕</span>}
+                    {step.status === 'blocked' && <XCircle size={15} />}
                   </span>
                   <span className="plan-step-text">{step.description}</span>
                 </div>

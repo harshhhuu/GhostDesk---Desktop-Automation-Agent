@@ -17,12 +17,14 @@ export default function SettingsView() {
   const [chromeProfile, setChromeProfile] = useState('')
   const [chromeProfiles, setChromeProfiles] = useState<{folder: string, name: string, email: string, gaia_name: string}[]>([])
   const [profilesLoading, setProfilesLoading] = useState(true)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   // Load from backend on mount
   useEffect(() => {
     const loadAllSettings = async () => {
       try {
         const res = await fetch('http://127.0.0.1:8765/api/settings/all')
+        if (!res.ok) throw new Error(`Backend returned HTTP ${res.status}`)
         const data = await res.json()
         if (data.apiKey) { setApiKey(data.apiKey); setLocalKey(data.apiKey) }
         if (data.model) setModel(data.model)
@@ -59,56 +61,46 @@ export default function SettingsView() {
     loadProfiles()
   }, [setApiKey])
 
-  const wsSendMessage = useAppStore((s) => s.wsSendMessage)
-
   const handleSave = async () => {
-    let savedViaIPC = false
+    setSaveError(null)
+    const settings = {
+      apiKey: localKey,
+      model,
+      confirm_delete: confirmDelete ? 'true' : 'false',
+      no_auto_password: noAutoPassword ? 'true' : 'false',
+      ask_before_email: askBeforeEmail ? 'true' : 'false',
+      chrome_profile: chromeProfile,
+      fallback,
+    }
+    let savedSuccessfully = false
 
     // Try IPC first (Electron)
     if (window.electronAPI) {
       try {
-        const res = await window.electronAPI.saveSettings(localKey)
-        if (res?.status === 'success') savedViaIPC = true
+        const res = await window.electronAPI.saveSettings(settings)
+        if (res?.status === 'success') savedSuccessfully = true
+        else throw new Error(res?.error || 'Settings save failed')
       } catch (err) {
-        console.warn('IPC save failed, trying WebSocket fallback:', err)
+        console.warn('IPC settings save failed, trying REST fallback:', err)
       }
     }
 
-    // Fallback: send via WebSocket (includes all settings)
-    if (!savedViaIPC && wsSendMessage) {
-      wsSendMessage('settings:update', {
-        apiKey: localKey,
-        model,
-        confirm_delete: confirmDelete ? 'true' : 'false',
-        no_auto_password: noAutoPassword ? 'true' : 'false',
-        ask_before_email: askBeforeEmail ? 'true' : 'false',
-        chrome_profile: chromeProfile,
-        fallback,
-      })
-    }
-
-    // Also try direct REST call as last resort
-    if (!savedViaIPC) {
+    if (!savedSuccessfully) {
       try {
         await fetch('http://127.0.0.1:8765/api/settings/all', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            apiKey: localKey,
-            model,
-            confirm_delete: confirmDelete ? 'true' : 'false',
-            no_auto_password: noAutoPassword ? 'true' : 'false',
-            ask_before_email: askBeforeEmail ? 'true' : 'false',
-            chrome_profile: chromeProfile,
-            fallback,
-          }),
+          body: JSON.stringify(settings),
         })
-        savedViaIPC = true
+        .then((res) => { if (!res.ok) throw new Error(`Backend returned HTTP ${res.status}`) })
+        savedSuccessfully = true
       } catch (err) {
         console.error('Direct REST save also failed:', err)
+        setSaveError('Could not save settings. Check that GhostDesk backend is running and try again.')
       }
     }
 
+    if (!savedSuccessfully) return
     setApiKey(localKey)
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
@@ -250,6 +242,7 @@ export default function SettingsView() {
             </>
           )}
         </button>
+        {saveError && <p className="settings-hint" role="alert">{saveError}</p>}
       </div>
     </div>
   )

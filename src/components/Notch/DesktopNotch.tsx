@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Ghost, Loader2, CheckCircle2, ChevronDown, X, Maximize2, ExternalLink } from 'lucide-react'
+import { Loader2, CheckCircle2, ChevronDown, X, ExternalLink, CircleAlert, ShieldCheck } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
 import { useWebSocket } from '../../hooks/useWebSocket'
 import './DesktopNotch.css'
@@ -18,9 +18,11 @@ export default function DesktopNotch() {
   const currentStepIndex = useAppStore((s) => s.currentStepIndex)
   const totalSteps = useAppStore((s) => s.totalSteps)
   const latestScreenshot = useAppStore((s) => s.latestScreenshot)
+  const lastTaskStatus = useAppStore((s) => s.lastTaskStatus)
 
   const [notchState, setNotchState] = useState<NotchState>('idle')
   const [isManuallyExpanded, setIsManuallyExpanded] = useState(false)
+  const [isHovered, setIsHovered] = useState(false)
   const [showCompleted, setShowCompleted] = useState(false)
   const prevRunningRef = useRef(false)
 
@@ -50,18 +52,20 @@ export default function DesktopNotch() {
 
   // Determine notch state
   useEffect(() => {
-    if (isThinking && !isTaskRunning) {
+    if ((isThinking || isTaskRunning) && (isManuallyExpanded || isHovered)) {
+      setNotchState('expanded')
+    } else if (isThinking && !isTaskRunning) {
       setNotchState('thinking')
       setIsManuallyExpanded(false)
     } else if (isTaskRunning) {
-      setNotchState(isManuallyExpanded ? 'expanded' : 'active')
+      setNotchState('active')
     } else if (showCompleted) {
       setNotchState('completed')
     } else {
       setNotchState('idle')
       setIsManuallyExpanded(false)
     }
-  }, [isThinking, isTaskRunning, isManuallyExpanded, showCompleted])
+  }, [isThinking, isTaskRunning, isManuallyExpanded, isHovered, showCompleted])
 
   // Dynamically resize Electron floating window bounds to fit state smoothly
   useEffect(() => {
@@ -69,7 +73,7 @@ export default function DesktopNotch() {
 
     switch (notchState) {
       case 'idle':
-        window.electronAPI.resizeNotch({ width: 72, height: 26 })
+        window.electronAPI.resizeNotch({ width: 90, height: 28 })
         break
       case 'thinking':
         window.electronAPI.resizeNotch({ width: 280, height: 28 })
@@ -78,7 +82,7 @@ export default function DesktopNotch() {
         window.electronAPI.resizeNotch({ width: 360, height: 28 })
         break
       case 'expanded':
-        window.electronAPI.resizeNotch({ width: 400, height: 250 })
+        window.electronAPI.resizeNotch({ width: 420, height: 280 })
         break
       case 'completed':
         window.electronAPI.resizeNotch({ width: 140, height: 26 })
@@ -93,25 +97,44 @@ export default function DesktopNotch() {
 
   const toggleExpand = (e: React.MouseEvent) => {
     e.stopPropagation()
-    if (notchState === 'active') {
-      setIsManuallyExpanded(true)
+    if (notchState === 'active' || notchState === 'thinking') {
+      setIsManuallyExpanded((expanded) => !expanded)
     } else if (notchState === 'expanded') {
-      setIsManuallyExpanded(false)
+      if (isHovered && !isManuallyExpanded) setIsManuallyExpanded(true)
+      else {
+        setIsManuallyExpanded(false)
+        setIsHovered(false)
+      }
     } else if (notchState === 'idle') {
       // Clicking idle notch brings GhostDesk main window up
       handleOpenApp(e)
     }
   }
 
+  const collapseNotch = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    setIsManuallyExpanded(false)
+    setIsHovered(false)
+  }
+
   const progress = totalSteps > 0 ? (currentStepIndex / totalSteps) * 100 : 0
+  const stepLabel = isThinking && !isTaskRunning ? 'Planning' : totalSteps > 0 ? `Step ${Math.max(currentStepIndex, 1)} of ${totalSteps}` : 'Starting task'
+  const completedSuccessfully = lastTaskStatus === 'completed'
+  const needsReview = lastTaskStatus === 'needs_confirmation' || lastTaskStatus === 'partial'
+  const completionLabel = completedSuccessfully ? 'Task complete' : needsReview ? 'Ready for review' : lastTaskStatus === 'cancelled' ? 'Task stopped' : 'Task needs attention'
 
   return (
-    <div className={`desktop-notch desktop-notch-${notchState}`} onClick={toggleExpand}>
+    <div
+      className={`desktop-notch desktop-notch-${notchState}${notchState === 'completed' ? ` desktop-notch-result-${completedSuccessfully ? 'success' : needsReview ? 'review' : 'error'}` : ''}`}
+      onClick={toggleExpand}
+      onMouseEnter={() => { if (isTaskRunning || isThinking) setIsHovered(true) }}
+      onMouseLeave={() => setIsHovered(false)}
+    >
       {/* ── 1. Idle State: Clean micro-capsule ── */}
       {notchState === 'idle' && (
         <div className="dnotch-idle" title="GhostDesk — Click to open app">
-          <Ghost size={12} strokeWidth={2.4} className="dnotch-icon-ghost" />
-          <span className="dnotch-brand">Ghost</span>
+          <span className={`dnotch-status-dot ${agentStatus === 'offline' ? 'offline' : agentStatus === 'error' ? 'error' : ''}`} />
+          <span className="dnotch-brand">GhostDesk</span>
         </div>
       )}
 
@@ -130,7 +153,7 @@ export default function DesktopNotch() {
         <div className="dnotch-active" title="Click to expand live mini view">
           <div className="dnotch-pulse-dot" />
           <span className="dnotch-step-badge">
-            {currentStepIndex}/{totalSteps}
+            {stepLabel}
           </span>
           <span className="dnotch-desc">
             {currentStepDescription || 'Executing task in background...'}
@@ -147,10 +170,8 @@ export default function DesktopNotch() {
         <div className="dnotch-expanded" onClick={(e) => e.stopPropagation()}>
           <div className="dnotch-expanded-header">
             <div className="dnotch-pulse-dot" />
-            <span className="dnotch-step-badge">
-              Step {currentStepIndex}/{totalSteps}
-            </span>
-            <span className="dnotch-live-tag">Live Task</span>
+            <span className="dnotch-step-badge">{stepLabel}</span>
+            <span className="dnotch-live-tag">{isTaskRunning ? 'Live Task' : 'Thinking'}</span>
 
             <div className="dnotch-header-actions">
               <button
@@ -163,7 +184,7 @@ export default function DesktopNotch() {
               </button>
               <button
                 className="dnotch-btn dnotch-close-btn"
-                onClick={toggleExpand}
+                onClick={collapseNotch}
                 title="Collapse notch to pill"
               >
                 <X size={13} />
@@ -173,7 +194,7 @@ export default function DesktopNotch() {
 
           <div className="dnotch-expanded-body">
             <div className="dnotch-step-desc-expanded">
-              {currentStepDescription || 'Task running on your desktop...'}
+              {currentStepDescription || thinkingText || 'Task running on your desktop...'}
             </div>
 
             {latestScreenshot ? (
@@ -203,8 +224,12 @@ export default function DesktopNotch() {
       {/* ── 5. Completed State: Quick success flash ── */}
       {notchState === 'completed' && (
         <div className="dnotch-completed">
-          <CheckCircle2 size={13} strokeWidth={2.4} />
-          <span>Task Complete</span>
+          {completedSuccessfully
+            ? <CheckCircle2 size={14} strokeWidth={2.4} />
+            : needsReview
+              ? <ShieldCheck size={14} strokeWidth={2.2} />
+              : <CircleAlert size={14} strokeWidth={2.2} />}
+          <span>{completionLabel}</span>
         </div>
       )}
     </div>

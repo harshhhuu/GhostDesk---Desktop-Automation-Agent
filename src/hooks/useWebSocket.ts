@@ -18,7 +18,8 @@ export function useWebSocket() {
     setWsSendMessage,
     setTaskRunning,
     setLatestScreenshot,
-    setThinking
+    setThinking,
+    setLastTaskStatus
   } = useAppStore();
 
   const sendMessage = useCallback((type: string, payload: any): boolean => {
@@ -42,7 +43,8 @@ export function useWebSocket() {
 
     ws.current.onopen = () => {
       console.log('WebSocket connected');
-      setAgentStatus('idle');
+      const store = useAppStore.getState();
+      setAgentStatus(store.isTaskRunning || store.isThinking ? 'working' : 'idle');
       if (reconnectTimeout.current) clearTimeout(reconnectTimeout.current);
     };
 
@@ -54,9 +56,17 @@ export function useWebSocket() {
         const { type, payload } = data;
 
         switch (type) {
+          case 'task:rejected':
+            addMessage({ id: data.id, role: 'assistant', content: payload.error || 'The task could not be started.', timestamp: new Date() });
+            break;
+          case 'error':
+            addMessage({ id: data.id, role: 'assistant', content: payload.message || 'The backend encountered an error.', timestamp: new Date() });
+            break;
           case 'task:start':
             setAgentStatus('working');
             setTaskRunning(true);
+            setLastTaskStatus(null);
+            setLatestScreenshot(null);
             setThinking(true, 'analyzing', 'Reviewing command & conversational memory...');
             const newTask: Task = {
               id: payload.taskId,
@@ -134,7 +144,7 @@ export function useWebSocket() {
                 if (newSteps[stepIdx]) {
                   newSteps[stepIdx] = { 
                     ...newSteps[stepIdx], 
-                    status: payload.status === 'completed' ? 'completed' : 'failed'
+                    status: payload.status === 'completed' ? 'completed' : payload.status === 'blocked' ? 'blocked' : 'failed'
                   };
                   updateTask(payload.taskId, { plan: { ...task.plan, steps: newSteps } });
                 }
@@ -144,6 +154,7 @@ export function useWebSocket() {
 
           case 'task:complete':
             const isFailure = payload.status === 'failed' || payload.status === 'cancelled' || !!payload.error;
+            setLastTaskStatus(payload.status || (payload.error ? 'failed' : 'completed'));
             setAgentStatus(isFailure ? 'error' : 'idle');
             setTaskRunning(false);
             setThinking(false);
@@ -186,7 +197,7 @@ export function useWebSocket() {
       console.error('WebSocket error:', err);
       ws.current?.close();
     };
-  }, [addMessage, setAgentStatus, addTask, updateTask, setActiveTask, setProgress, setTaskRunning, setLatestScreenshot, setThinking]);
+  }, [addMessage, setAgentStatus, addTask, updateTask, setActiveTask, setProgress, setTaskRunning, setLatestScreenshot, setThinking, setLastTaskStatus]);
 
   useEffect(() => {
     connect();

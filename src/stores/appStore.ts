@@ -22,6 +22,7 @@ interface AppState {
 
   // Tasks
   tasks: Task[]
+  setTasks: (tasks: Task[]) => void
   activeTaskId: string | null
   addTask: (task: Task) => void
   updateTask: (id: string, updates: Partial<Task>) => void
@@ -43,6 +44,8 @@ interface AppState {
   // Task execution lock
   isTaskRunning: boolean
   setTaskRunning: (running: boolean) => void
+  lastTaskStatus: Task['status'] | null
+  setLastTaskStatus: (status: Task['status'] | null) => void
 
   // Live View
   latestScreenshot: string | null
@@ -109,6 +112,7 @@ export const useAppStore = create<AppState>((set) => ({
 
   // Tasks
   tasks: [],
+  setTasks: (tasks) => set({ tasks }),
   activeTaskId: null,
   addTask: (task) =>
     set((state) => ({ tasks: [task, ...state.tasks] })),
@@ -137,6 +141,8 @@ export const useAppStore = create<AppState>((set) => ({
   // Task execution lock
   isTaskRunning: false,
   setTaskRunning: (running) => set({ isTaskRunning: running }),
+  lastTaskStatus: null,
+  setLastTaskStatus: (status) => set({ lastTaskStatus: status }),
 
   // Live View
   latestScreenshot: null,

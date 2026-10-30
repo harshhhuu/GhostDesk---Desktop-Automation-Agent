@@ -3,7 +3,7 @@ import { SendHorizonal, Sparkles, Square, Globe } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
 import './Chat.css'
 
-export default function InputBar() {
+export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { suggestedPrompt?: string; onSuggestionLoaded?: () => void }) {
   const [input, setInput] = useState('')
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const addMessage = useAppStore((s) => s.addMessage)
@@ -12,6 +12,13 @@ export default function InputBar() {
   const thinkingText = useAppStore((s) => s.thinkingText)
   const [chromeProfiles, setChromeProfiles] = useState<{ folder: string; name: string; email: string }[]>([])
   const [selectedProfile, setSelectedProfile] = useState<string>('')
+
+  useEffect(() => {
+    if (!suggestedPrompt) return
+    setInput(suggestedPrompt)
+    inputRef.current?.focus()
+    onSuggestionLoaded?.()
+  }, [suggestedPrompt, onSuggestionLoaded])
 
   // Load Chrome profiles on mount
   useEffect(() => {

@@ -5,6 +5,7 @@ import { PythonBridge } from './python-bridge'
 
 let mainWindow: BrowserWindow | null = null
 let notchWindow: BrowserWindow | null = null
+let notchResizeTimer: NodeJS.Timeout | null = null
 
 function getPreloadPath(): string {
   const candidates = [
@@ -71,8 +72,8 @@ function createNotchWindow(): void {
   const screenWidth = primaryDisplay.bounds.width
 
   // Ultra-compact, sleek micro-capsule
-  const initialWidth = 72
-  const initialHeight = 26
+  const initialWidth = 90
+  const initialHeight = 28
   const x = Math.round((screenWidth - initialWidth) / 2)
   const y = 0
 
@@ -135,7 +136,16 @@ ipcMain.handle('window:close', () => mainWindow?.close())
 
 // Backend send message bridge
 ipcMain.handle('backend:send', async (_, message: unknown) => {
-  return { status: 'success', received: message }
+  try {
+    const res = await fetch('http://127.0.0.1:8765/api/command', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message)
+    })
+    const body = await res.json()
+    if (!res.ok) throw new Error(body.detail || `Backend returned HTTP ${res.status}`)
+    return body
+  } catch (err) {
+    return { status: 'error', error: String(err) }
+  }
 })
 
 // Bring main GhostDesk window to front
@@ -153,23 +163,48 @@ ipcMain.handle('window:show-main', () => {
 ipcMain.handle('notch:resize', (_, { width, height }: { width: number; height: number }) => {
   if (!notchWindow || notchWindow.isDestroyed()) return
   const primaryDisplay = screen.getPrimaryDisplay()
-  const screenWidth = primaryDisplay.bounds.width
-  const w = Math.max(Math.round(width), 60)
-  const h = Math.max(Math.round(height), 22)
-  const x = Math.round((screenWidth - w) / 2)
-  const y = 0
-  notchWindow.setBounds({ x, y, width: w, height: h })
+  const bounds = primaryDisplay.bounds
+  const w = Math.min(Math.max(Math.round(width), 60), Math.min(520, bounds.width))
+  const h = Math.min(Math.max(Math.round(height), 22), 360)
+  const target = { x: Math.round(bounds.x + (bounds.width - w) / 2), y: bounds.y, width: w, height: h }
+  if (notchResizeTimer) clearInterval(notchResizeTimer)
+
+  const start = notchWindow.getBounds()
+  const startedAt = Date.now()
+  const duration = 220
+  notchResizeTimer = setInterval(() => {
+    if (!notchWindow || notchWindow.isDestroyed()) {
+      if (notchResizeTimer) clearInterval(notchResizeTimer)
+      notchResizeTimer = null
+      return
+    }
+    const progress = Math.min((Date.now() - startedAt) / duration, 1)
+    const eased = 1 - Math.pow(1 - progress, 3)
+    notchWindow.setBounds({
+      x: Math.round(start.x + (target.x - start.x) * eased),
+      y: Math.round(start.y + (target.y - start.y) * eased),
+      width: Math.round(start.width + (target.width - start.width) * eased),
+      height: Math.round(start.height + (target.height - start.height) * eased),
+    })
+    if (progress >= 1 && notchResizeTimer) {
+      clearInterval(notchResizeTimer)
+      notchResizeTimer = null
+      notchWindow?.setBounds(target)
+    }
+  }, 16)
 })
 
 // API Settings persistence IPC handlers
-ipcMain.handle('settings:save', async (_, apiKey: string) => {
+ipcMain.handle('settings:save', async (_, settings: { apiKey: string; model?: string; confirm_delete?: string; no_auto_password?: string; ask_before_email?: string; chrome_profile?: string; fallback?: string }) => {
   try {
-    const res = await fetch('http://127.0.0.1:8765/api/settings', {
+    const res = await fetch('http://127.0.0.1:8765/api/settings/all', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apiKey })
+      body: JSON.stringify(settings)
     })
-    return await res.json()
+    const body = await res.json()
+    if (!res.ok) throw new Error(body.detail || `Backend returned HTTP ${res.status}`)
+    return body
   } catch (err) {
     console.error('Failed to save settings to Python backend:', err)
     return { status: 'error', error: String(err) }
@@ -179,6 +214,7 @@ ipcMain.handle('settings:save', async (_, apiKey: string) => {
 ipcMain.handle('settings:load', async () => {
   try {
     const res = await fetch('http://127.0.0.1:8765/api/settings')
+    if (!res.ok) throw new Error(`Backend returned HTTP ${res.status}`)
     return await res.json()
   } catch (err) {
     console.error('Failed to load settings from Python backend:', err)

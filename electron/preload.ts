@@ -23,7 +23,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // Settings operations
-  saveSettings: (apiKey: string) => ipcRenderer.invoke('settings:save', apiKey),
+  saveSettings: (settings: { apiKey: string; model?: string; confirm_delete?: string; no_auto_password?: string; ask_before_email?: string; chrome_profile?: string; fallback?: string }) => ipcRenderer.invoke('settings:save', settings),
   loadSettings: () => ipcRenderer.invoke('settings:load'),
 
   // Focus input bar (triggered by global hotkey Ctrl+Shift+G)

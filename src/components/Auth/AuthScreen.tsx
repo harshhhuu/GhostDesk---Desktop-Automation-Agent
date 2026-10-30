@@ -18,7 +18,7 @@ export default function AuthScreen() {
       const firebaseUser = result.user
 
       // Save to backend
-      await fetch('http://127.0.0.1:8765/api/auth/login', {
+      const response = await fetch('http://127.0.0.1:8765/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -28,6 +28,7 @@ export default function AuthScreen() {
           photoURL: firebaseUser.photoURL || '',
         }),
       })
+      if (!response.ok) throw new Error(`Backend login failed (HTTP ${response.status}). Please try again.`)
 
       // Update Zustand store
       const userData = {
