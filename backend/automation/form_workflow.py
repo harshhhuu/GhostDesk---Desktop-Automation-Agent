@@ -98,15 +98,17 @@ def map_rows(fields, mapping, rows):
 
 async def run_form(executor, args):
     headers, rows = workbook_rows(resolve_path(args.get('excel_path')))
-    await executor.browser.launch()
-    page = executor.browser.page
     out = output_directory(args.get('output_dir'), 'form-replay')
+    recipe = None
     if args.get('recipe_path'):
         recipe = json.loads(resolve_path(args['recipe_path']).read_text(encoding='utf-8'))
-    else:
+    target_url = args.get('url') or (recipe.get('url') if recipe else None)
+    await executor.browser.launch(target_url=target_url)
+    page = executor.browser.page
+    if not recipe:
         url = args.get('url') or await executor.browser.get_current_url()
         if urlparse(url).scheme not in {'https', 'http', 'file'}: raise ValueError('Open the browser form or provide its URL.')
-        await page.goto(url, wait_until='domcontentloaded')
+        if page.url != url: await page.goto(url, wait_until='domcontentloaded')
         await page.evaluate(RECORDER)
         try:
             response = await review(executor.send, executor.task_id, 'record', title='Demonstrate one browser form', description='Fill the fields once in the browser and click its normal Submit button to capture it. Standard form submission is blocked while recording. Then click Finish recording here. Use only a form you are authorized to automate; custom JavaScript actions may not be intercepted.', url=page.url)

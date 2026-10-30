@@ -8,7 +8,6 @@ import InputBar from './InputBar'
 import './Chat.css'
 
 export default function ChatView() {
-  const [demoPrompt, setDemoPrompt] = useState('')
   const messages = useAppStore((s) => s.messages)
   const isThinking = useAppStore((s) => s.isThinking)
   const thinkingText = useAppStore((s) => s.thinkingText)
@@ -36,16 +35,6 @@ export default function ChatView() {
           {messages.map((msg, index) => (
             <MessageBubble key={msg.id} message={msg} index={index} />
           ))}
-
-          {messages.length === 1 && messages[0]?.id === 'welcome' && (
-            <div className="jury-demo-card">
-              <div>
-                <strong>Safe booking demo</strong>
-                <p>Search RedBus, inspect live options, and stop at checkout before any payment.</p>
-              </div>
-              <button onClick={() => setDemoPrompt('Find buses from Mumbai to Pune for tomorrow. Compare the live options and take the booking as far as you safely can, but never submit payment. If seat choice or passenger details are needed, stop and tell me what is missing.')}>Load demo prompt</button>
-            </div>
-          )}
 
           {/* Antigravity-style live thinking indicator */}
           {isThinking && !isTaskRunning && (
@@ -112,7 +101,7 @@ export default function ChatView() {
           <div ref={messagesEndRef} />
         </div>
       </div>
-      <InputBar suggestedPrompt={demoPrompt} onSuggestionLoaded={() => setDemoPrompt('')} />
+      <InputBar />
     </div>
   )
 }

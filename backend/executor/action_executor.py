@@ -40,6 +40,7 @@ class ActionExecutor:
         self.provider = provider
         self.send = send
         self.task_id = task_id
+        self.exit_app_after_task = False
 
     async def execute(self, plan: TaskPlan) -> tuple:
         """Execute all steps in the plan with verification.
@@ -261,7 +262,9 @@ class ActionExecutor:
         # ── End-of-task verification (single Gemini vision call) ──
         needs_review = False
         verification_uncertain = False
-        if overall_status not in ("failed", "needs_confirmation"):
+        if self.exit_app_after_task:
+            verification_result = "done"
+        elif overall_status not in ("failed", "needs_confirmation"):
             verification_result = await self._verify_task_completion(plan)
             if verification_result == "not_done":
                 needs_review = True
@@ -591,6 +594,10 @@ class ActionExecutor:
 
     async def _tool_close_app(self, args: Dict[str, Any]) -> str:
         name = args.get("name", "")
+        target = str(name).strip().casefold()
+        if target.startswith("ghostdesk") or target in {"this app", "the app", "yourself", "self", "current app", "current application"}:
+            self.exit_app_after_task = True
+            return "GhostDesk will close after the completion summary is displayed."
         return await self._get_desktop().close_application(name)
 
     async def _tool_focus_window(self, args: Dict[str, Any]) -> str:

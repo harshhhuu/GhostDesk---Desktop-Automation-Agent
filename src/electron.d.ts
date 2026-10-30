@@ -2,6 +2,7 @@ interface ElectronAPI {
   minimize: () => Promise<void>
   maximize: () => Promise<void>
   close: () => Promise<void>
+  quitApp?: () => Promise<{ status: string }>
   sendToBackend: (message: unknown) => Promise<{ status: string; error?: string }>
   onBackendMessage: (callback: (data: any) => void) => () => void
   onStatusUpdate: (callback: (status: string) => void) => () => void

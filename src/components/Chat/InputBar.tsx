@@ -3,7 +3,7 @@ import { SendHorizonal, Sparkles, Square, Globe, RefreshCw, Link2 } from 'lucide
 import { useAppStore } from '../../stores/appStore'
 import './Chat.css'
 
-export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { suggestedPrompt?: string; onSuggestionLoaded?: () => void }) {
+export default function InputBar() {
   const [input, setInput] = useState('')
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const addMessage = useAppStore((s) => s.addMessage)
@@ -13,13 +13,7 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
   const [browserTabs, setBrowserTabs] = useState<{ id: string; title: string; url: string; selected: boolean }[]>([])
   const [browserStatus, setBrowserStatus] = useState('')
   const [browserBusy, setBrowserBusy] = useState(false)
-
-  useEffect(() => {
-    if (!suggestedPrompt) return
-    setInput(suggestedPrompt)
-    inputRef.current?.focus()
-    onSuggestionLoaded?.()
-  }, [suggestedPrompt, onSuggestionLoaded])
+  const [isChromeConnected, setIsChromeConnected] = useState(false)
 
   const connectChrome = async () => {
     setBrowserBusy(true)
@@ -29,8 +23,10 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || 'Could not connect to Chrome.')
       setBrowserTabs(data.tabs || [])
+      setIsChromeConnected(true)
       setBrowserStatus(`Connected to your Chrome session${data.mode === 'demo' ? ' (demo profile)' : ''}.`)
     } catch (err) {
+      setIsChromeConnected(false)
       setBrowserStatus(err instanceof Error ? err.message : 'Could not connect to Chrome.')
     } finally {
       setBrowserBusy(false)
@@ -43,10 +39,21 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || 'Could not read Chrome tabs.')
       setBrowserTabs(data.tabs || [])
+      setIsChromeConnected(true)
+      setBrowserStatus(data.tabs?.length ? 'Chrome connected. Open tabs are kept up to date.' : 'Chrome is connected, but has no open tabs.')
     } catch (err) {
-      setBrowserStatus(err instanceof Error ? err.message : 'Could not read Chrome tabs.')
+      const message = err instanceof Error ? err.message : 'Could not read Chrome tabs.'
+      setBrowserTabs([])
+      setIsChromeConnected(false)
+      setBrowserStatus(message)
     }
   }
+
+  useEffect(() => {
+    if (!isChromeConnected) return
+    const timer = window.setInterval(() => { void refreshChromeTabs() }, 2000)
+    return () => window.clearInterval(timer)
+  }, [isChromeConnected])
 
   const selectChromeTab = async (tabId: string) => {
     try {
@@ -56,8 +63,13 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || 'Could not select that tab.')
       setBrowserTabs(data.tabs || [])
+      setIsChromeConnected(true)
       setBrowserStatus(`Automation will use ${new URL(data.selected).hostname}.`)
     } catch (err) {
+      if (err instanceof Error && /closed|connect/i.test(err.message)) {
+        setBrowserTabs([])
+        setIsChromeConnected(false)
+      }
       setBrowserStatus(err instanceof Error ? err.message : 'Could not select that tab.')
     }
   }

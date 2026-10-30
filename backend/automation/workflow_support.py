@@ -43,6 +43,22 @@ def resolve_path(value):
     return path.resolve()
 
 
+def resolve_workbook_path(value):
+    """Resolve an Excel workbook, including paths typed without their hidden extension."""
+    path = resolve_path(value)
+    if path.is_file():
+        return path
+    if path.suffix:
+        return path
+    for extension in ('.xlsx', '.xlsm', '.xltx', '.xltm'):
+        candidate = path.with_suffix(extension)
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(
+        f"Excel workbook not found at '{path}'. Checked the exact path and common Excel extensions (.xlsx, .xlsm, .xltx, .xltm)."
+    )
+
+
 def output_directory(value, prefix):
     from backend.config import APP_DATA_DIR
     base = resolve_path(value) if value else APP_DATA_DIR / 'workflow_outputs'
@@ -60,6 +76,7 @@ def save_json(path, data):
 
 def workbook_rows(path):
     from openpyxl import load_workbook
+    path = resolve_workbook_path(path)
     book = load_workbook(path, read_only=True, data_only=True)
     try:
         iterator = book.active.iter_rows(values_only=True)

@@ -61,6 +61,9 @@ export function useWebSocket() {
           case 'task:rejected':
             addMessage({ id: data.id, role: 'assistant', content: payload.error || 'The task could not be started.', timestamp: new Date() });
             break;
+          case 'chat:reply':
+            addMessage({ id: data.id, role: 'assistant', content: payload.reply || 'Hello! What would you like me to do?', timestamp: new Date() });
+            break;
           case 'error':
             addMessage({ id: data.id, role: 'assistant', content: payload.message || 'The backend encountered an error.', timestamp: new Date() });
             break;
@@ -84,10 +87,12 @@ export function useWebSocket() {
             break;
 
           case 'task:thinking':
+            if (payload.taskId && useAppStore.getState().activeTaskId !== payload.taskId) break
             setThinking(true, payload.stage || 'thinking', payload.text || 'Processing...');
             break;
 
           case 'task:plan':
+            if (payload.taskId && useAppStore.getState().activeTaskId !== payload.taskId) break
             setThinking(false);
             setTaskRunning(true);
             setAgentStatus('working');
@@ -112,6 +117,7 @@ export function useWebSocket() {
 
           case 'task:step:start':
             {
+              if (payload.taskId && useAppStore.getState().activeTaskId !== payload.taskId) break
               setTaskRunning(true);
               setAgentStatus('working');
               setThinking(false);
@@ -133,26 +139,32 @@ export function useWebSocket() {
             break;
 
           case 'workflow:review':
+            if (payload.taskId && useAppStore.getState().activeTaskId !== payload.taskId) break
             useWorkflow.getState().setReview(payload);
             break;
           case 'workflow:review:closed':
+            if (payload.taskId && useAppStore.getState().activeTaskId !== payload.taskId) break
             if (useWorkflow.getState().review?.token === payload.token) useWorkflow.getState().setReview(null);
             break;
           case 'workflow:progress':
+            if (payload.taskId && useAppStore.getState().activeTaskId !== payload.taskId) break
             useWorkflow.getState().setProgress(payload.description);
             setProgress(payload.index, payload.total, payload.description);
             if (payload.screenshot) setLatestScreenshot(payload.screenshot);
             break;
           case 'mail:preview':
+            if (payload.taskId && useAppStore.getState().activeTaskId !== payload.taskId) break
             useMailCampaign.getState().setPreview(payload);
             break;
           case 'mail:progress':
+            if (payload.taskId && useAppStore.getState().activeTaskId !== payload.taskId) break
             useMailCampaign.getState().setProgress(payload.description);
             setProgress(payload.index, payload.total, payload.description);
             if (payload.screenshot) setLatestScreenshot(payload.screenshot);
             break;
           case 'task:step:done':
             {
+              if (payload.taskId && useAppStore.getState().activeTaskId !== payload.taskId) break
               // Always update live screenshot for both main app and desktop notch
               if (payload.screenshot) {
                 setLatestScreenshot(payload.screenshot);
@@ -174,6 +186,7 @@ export function useWebSocket() {
             break;
 
           case 'task:complete':
+            if (payload.taskId && useAppStore.getState().activeTaskId !== payload.taskId) break
             useWorkflow.getState().setReview(null);
             useWorkflow.getState().setProgress('');
             useMailCampaign.getState().setPreview(null);
@@ -196,10 +209,23 @@ export function useWebSocket() {
               error: payload.error,
               result: payload.summary
             });
+            setActiveTask(null)
             // Keep completed badge visible on notch for 4s before resetting
             setTimeout(() => {
-              setProgress(0, 0, '');
+              if (!useAppStore.getState().isTaskRunning) setProgress(0, 0, '');
             }, 4000);
+            break;
+
+          case 'app:quit:request':
+            // The main renderer owns the task transcript and performs the app-wide quit.
+            if (window.location.search.includes('view=notch')) break
+            if (window.electronAPI?.quitApp) {
+              void window.electronAPI.quitApp().catch((error) => {
+                console.error('Could not quit GhostDesk:', error)
+              })
+            } else {
+              addMessage({ id: data.id, role: 'assistant', content: 'GhostDesk could not close because application controls are unavailable in this window.', timestamp: new Date() })
+            }
             break;
             
           case 'status':

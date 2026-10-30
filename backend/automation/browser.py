@@ -122,8 +122,42 @@ class BrowserAutomation:
             raise RuntimeError('Unexpected Chrome debugging endpoint path.')
         return f'ws://127.0.0.1:{int(lines[0])}{lines[1]}'
 
-    async def _choose_existing_page(self):
-        pages = [p for c in self._browser.contexts for p in c.pages if not p.is_closed()]
+    @staticmethod
+    def _matches_target(page_url: str, target_url: str) -> bool:
+        from urllib.parse import unquote, urlparse
+        page = urlparse(page_url)
+        target = urlparse(target_url)
+        if page.scheme in {'http', 'https'} and target.scheme in {'http', 'https'}:
+            return page.hostname == target.hostname
+        if page.scheme == target.scheme == 'file':
+            return unquote(page.path).casefold() == unquote(target.path).casefold()
+        return page_url == target_url
+
+    async def _choose_existing_page(self, target_url: Optional[str] = None):
+        contexts = self._browser.contexts if self._browser else ([self._context] if self._context else [])
+        pages = [p for c in contexts for p in c.pages if not p.is_closed()]
+        if target_url:
+            related = [p for p in pages if self._matches_target(p.url, target_url)]
+            chosen = None
+            for page in related:
+                try:
+                    if await page.evaluate('document.visibilityState') == 'visible':
+                        chosen = page
+                        break
+                except Exception:
+                    continue
+            chosen = chosen or (related[0] if related else None)
+            if chosen:
+                self._page, self._context = chosen, chosen.context
+                await chosen.bring_to_front()
+                return
+            if not contexts:
+                raise RuntimeError('Chrome has no available browser context. Open a tab and retry.')
+            self._context = contexts[0]
+            self._page = await self._context.new_page()
+            await self._page.goto(target_url, wait_until='domcontentloaded', timeout=30000)
+            await self._page.bring_to_front()
+            return
         candidates = [p for p in pages if p.url.startswith(('https://', 'http://', 'file://'))]
         chosen = None
         for page in candidates:
@@ -136,18 +170,20 @@ class BrowserAutomation:
         if chosen:
             self._page, self._context = chosen, chosen.context
         else:
-            if not self._browser.contexts:
+            if not contexts:
                 raise RuntimeError('Chrome has no available browser context. Open a tab and retry.')
-            self._context = self._browser.contexts[0]
+            self._context = contexts[0]
             self._page = await self._context.new_page()
 
-    async def launch(self, headless: Optional[bool] = None) -> None:
-        """Reuse the selected tab. Never restart personal Chrome or silently change profiles."""
+    async def launch(self, headless: Optional[bool] = None, target_url: Optional[str] = None) -> None:
+        """Reuse a tab for the requested site, or open one without disturbing unrelated tabs."""
         async with self._launch_lock:
             if self.is_launched:
+                if target_url and not self._matches_target(self.page.url, target_url):
+                    await self._choose_existing_page(target_url)
                 return
             if self._browser and self._browser.is_connected():
-                await self._choose_existing_page()
+                await self._choose_existing_page(target_url)
                 return
             if self._playwright:
                 await self._playwright.stop()
@@ -158,6 +194,8 @@ class BrowserAutomation:
                 if mode == 'demo':
                     await self._launch_playwright_fallback('', False if headless is None else headless)
                     self.session_mode = 'demo'
+                    if target_url:
+                        await self._choose_existing_page(target_url)
                     return
                 endpoint = self._active_endpoint(self._get_chrome_user_data_dir())
                 if not endpoint:
@@ -174,7 +212,7 @@ class BrowserAutomation:
                     except Exception:
                         raise RuntimeError('Open chrome://inspect/#remote-debugging in your signed-in Chrome, enable Remote debugging, then click Connect current Chrome in GhostDesk. Accept Chrome\'s Allow dialog. No browser was restarted.')
                 self._browser = await self._playwright.chromium.connect_over_cdp(endpoint, timeout=60000)
-                await self._choose_existing_page()
+                await self._choose_existing_page(target_url)
                 self.session_mode = 'existing'
             except Exception:
                 if self._playwright:
@@ -271,6 +309,8 @@ class BrowserAutomation:
         Automatically detects 404 / Page Not Found and recovers by navigating to the base domain.
         """
         try:
+            if self.page.url == url:
+                return f"Already at {url}"
             await self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
             try:
                 await self.page.wait_for_load_state("networkidle", timeout=3000)

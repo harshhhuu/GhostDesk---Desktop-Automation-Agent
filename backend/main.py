@@ -128,19 +128,21 @@ async def connect_browser_session():
 @app.get("/api/browser/tabs")
 async def list_browser_tabs():
     browser = get_active_browser()
-    if not browser.is_launched:
-        raise HTTPException(status_code=409, detail="Connect Chrome before listing tabs.")
     try:
+        # The selected tab may have been closed while the Chrome connection remains alive.
+        # launch() reselects a surviving tab instead of treating that as a disconnect.
+        await browser.launch()
         return {"tabs": await browser.list_tabs(), "selected": browser.page.url}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Could not read Chrome tabs: {exc}") from exc
 
 @app.post("/api/browser/tabs/select")
 async def select_browser_tab(payload: BrowserTabPayload):
     browser = get_active_browser()
-    if not browser.is_launched:
-        raise HTTPException(status_code=409, detail="Connect Chrome before selecting a tab.")
     try:
+        await browser.launch()
         await browser.select_tab(payload.tab_id)
         return {"selected": browser.page.url, "tabs": await browser.list_tabs()}
     except ValueError as exc:
@@ -335,6 +337,21 @@ manager = ConnectionManager()
 _active_tasks: Dict[str, asyncio.Task] = {}
 
 
+def chat_only_reply(command: str) -> str | None:
+    """Return a lightweight reply for standalone small talk instead of planning automation."""
+    import re
+    text = re.sub(r"[\s,!.?]+$", "", " ".join(command.casefold().split())).strip()
+    if re.fullmatch(r"(?:hi+|hello+|hey+|heya|yo|good morning|good afternoon|good evening)(?: ghostdesk| there| everyone)?", text):
+        return "Hey! 👋 I’m here. What would you like me to do?"
+    if text in {"how are you", "how are you doing", "what's up", "whats up"}:
+        return "I’m ready to help. Tell me what you’d like done in your browser, desktop, email, or Office apps."
+    if text in {"thanks", "thank you", "thanks ghostdesk", "thank you ghostdesk"}:
+        return "You’re welcome! What should we work on next?"
+    if text in {"who are you", "what is ghostdesk", "what can you do"}:
+        return "I’m GhostDesk. I can help with browser tasks, desktop apps, files, Gmail, and Microsoft Office. Give me a specific task whenever you’re ready."
+    return None
+
+
 @app.post("/api/command")
 async def submit_command(message: dict):
     """HTTP bridge for trusted Electron callers; progress is broadcast over /ws."""
@@ -352,6 +369,10 @@ async def submit_command(message: dict):
     user_id = payload.get("user_id", "guest")
     save_message(message.get("id", str(uuid.uuid4())), "user", command,
                  conversation_id=conversation_id, user_id=user_id)
+    reply = chat_only_reply(command)
+    if reply:
+        save_message(str(uuid.uuid4()), "assistant", reply, conversation_id=conversation_id, user_id=user_id)
+        return {"status": "replied", "reply": reply}
     task_async = asyncio.create_task(run_task(command, None, conversation_id=conversation_id))
     _active_tasks[task_ref] = task_async
     task_async.add_done_callback(lambda _: _active_tasks.pop(task_ref, None))
@@ -376,7 +397,7 @@ async def run_task(command: str, websocket: WebSocket, conversation_id: str = No
         create_task(task_id, command)
         # 2. Initialize LLM provider & load recent conversation context
         from backend.llm.provider import get_provider
-        from backend.planner.task_planner import TaskPlanner
+        from backend.planner.task_planner import TaskPlanner, PlanStep
         from backend.automation.browser import BrowserAutomation
         from backend.executor.action_executor import ActionExecutor
         from backend.context.screen_context import ScreenContext
@@ -421,6 +442,23 @@ async def run_task(command: str, websocket: WebSocket, conversation_id: str = No
 
         plan = await planner.plan(command, history=history, screen_context=screen_context)
 
+        # Treat an explicit request for GhostDesk to exit as a graceful app action.
+        # Do not let a generated Alt+F4/taskkill step terminate the renderer before
+        # the completion result can be delivered.
+        import re
+        command_lower = command.casefold()
+        negated_exit = re.search(r"\b(?:don't|do not|never|avoid|not)\b.{0,30}\b(?:exit|quit|close|shut down)\b", command_lower)
+        self_exit = re.search(r"\b(?:exit|quit|close|shut down)\b.{0,36}\b(?:yourself|ghostdesk|this app|the app|the application)\b", command_lower)
+        if self_exit and not negated_exit:
+            plan.steps = [PlanStep(
+                step=1,
+                tool="close_app",
+                args={"name": "GhostDesk"},
+                description="Exit GhostDesk after displaying the completion result",
+                verification="GhostDesk closes after the completion result is shown.",
+            )]
+            plan.reasoning = "The user explicitly requested a graceful GhostDesk shutdown after the result is displayed."
+
         # Only launch browser if the plan actually uses browser tools!
         BROWSER_TOOL_NAMES = {
             "navigate", "extract_text", "screenshot", "scroll", "keyboard",
@@ -433,7 +471,12 @@ async def run_task(command: str, websocket: WebSocket, conversation_id: str = No
             for s in plan.steps
         )
         if has_browser_step:
-            await browser.launch()
+            browser_target_url = next((
+                str(step.args.get("url", "")).strip()
+                for step in plan.steps
+                if step.tool == "navigate" and isinstance(step.args, dict) and step.args.get("url")
+            ), None)
+            await browser.launch(target_url=browser_target_url)
 
         log_action(task_id, "success", f"Plan generated: {len(plan.steps)} steps (reasoning: {plan.reasoning})")
 
@@ -493,6 +536,12 @@ async def run_task(command: str, websocket: WebSocket, conversation_id: str = No
             "reasoning": plan.reasoning,
             "summary": reply_content,
         }))
+
+        # Give the renderer time to display the final result before quitting both
+        # Electron windows through the normal application shutdown path.
+        if executor.exit_app_after_task:
+            await asyncio.sleep(1.5)
+            await send(create_envelope("app:quit:request", {"taskId": task_id}))
 
     except asyncio.CancelledError:
         log_action(task_id, "warning", "Task cancelled by user")
@@ -592,6 +641,12 @@ async def websocket_endpoint(websocket: WebSocket):
                     conversation_id = payload.get("conversation_id")
                     user_id = payload.get("user_id", "guest")
                     save_message(message.get("id", str(uuid.uuid4())), "user", command, conversation_id=conversation_id, user_id=user_id)
+                    reply = chat_only_reply(command)
+                    if reply:
+                        reply_id = str(uuid.uuid4())
+                        save_message(reply_id, "assistant", reply, conversation_id=conversation_id, user_id=user_id)
+                        await manager.send_json(create_envelope("chat:reply", {"reply": reply}), websocket)
+                        continue
                     # Run the task execution loop as background task
                     task_async = asyncio.create_task(run_task(command, websocket, conversation_id=conversation_id))
                     # Track for cancellation

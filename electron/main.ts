@@ -133,6 +133,10 @@ ipcMain.handle('window:maximize', () => {
   }
 })
 ipcMain.handle('window:close', () => mainWindow?.close())
+ipcMain.handle('app:quit', () => {
+  app.quit()
+  return { status: 'quitting' }
+})
 
 // Backend send message bridge
 ipcMain.handle('backend:send', async (_, message: unknown) => {

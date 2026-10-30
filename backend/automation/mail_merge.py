@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 from openpyxl import load_workbook
 from backend.config import APP_DATA_DIR
 from backend.utils import create_envelope
+from .workflow_support import resolve_workbook_path
 
 pending = {}
 
@@ -23,10 +24,7 @@ def approve(task_id, accepted):
 def read_contacts(path, subject, body):
     if not path.strip():
         raise ValueError("Provide the Excel workbook path.")
-    path = Path(path).expanduser()
-    if not path.is_absolute():
-        from backend.automation.desktop import get_system_path
-        path = Path(get_system_path('desktop')) / path
+    path = resolve_workbook_path(path)
     with path.open('rb') as source:
         book = load_workbook(source, read_only=True, data_only=True)
         try:
@@ -89,8 +87,10 @@ async def run_campaign(browser, send, task_id, args):
     body = str(args.get('body', args.get('body_template', ''))).strip()
     if not subject or not body:
         return 'Failed: Provide the exact subject and body; previous email content is not inferred.'
-    contacts, skipped = read_contacts(str(args.get('excel_path', '')), subject, body)
-    await browser.launch()
+    excel_path = resolve_workbook_path(str(args.get('excel_path', '')))
+    args = {**args, 'excel_path': str(excel_path)}
+    contacts, skipped = read_contacts(str(excel_path), subject, body)
+    await browser.launch(target_url='https://mail.google.com/mail/u/0/#inbox')
     if urlparse(await browser.get_current_url()).hostname != 'mail.google.com':
         await browser.navigate('https://mail.google.com/mail/u/0/#inbox')
     page = browser.page
