@@ -46,21 +46,17 @@ except (ImportError, ModuleNotFoundError):
 
 
 class BrowserAutomation:
-    """Manages a real Chrome browser for automated task execution.
-    
-    Strategy: Connect to the user's actual Chrome via CDP (Chrome DevTools Protocol).
-    This means GhostDesk controls the real Chrome with all cookies, logins, extensions,
-    and browsing history -- completely undetectable by websites.
-    """
+    """Attach to an explicitly enabled Chrome session or an opted-in persistent demo browser."""
 
     CDP_PORT = 9222
-    _chrome_launched_by_us = False  # Track if we spawned Chrome so we know whether to kill it on close
-
     def __init__(self):
         self._playwright: Optional[Playwright] = None
         self._browser: Optional[Browser] = None
         self._context: Optional[BrowserContext] = None
         self._page: Optional[Page] = None
+        self._launch_lock = asyncio.Lock()
+        self._tab_ids = {}
+        self.session_mode = "disconnected"
 
     @property
     def page(self) -> Page:
@@ -73,27 +69,6 @@ class BrowserAutomation:
         return self._page is not None and not self._page.is_closed()
 
     # --- Chrome Process Helpers ---
-
-    @staticmethod
-    def _is_chrome_running() -> bool:
-        """Check if Google Chrome is currently running."""
-        import sys
-        try:
-            import subprocess
-            if sys.platform == 'win32':
-                result = subprocess.run(
-                    ['tasklist', '/FI', 'IMAGENAME eq chrome.exe'],
-                    capture_output=True, text=True, timeout=5
-                )
-                return 'chrome.exe' in result.stdout.lower()
-            else:
-                result = subprocess.run(
-                    ['pgrep', '-x', 'chrome'],
-                    capture_output=True, timeout=5
-                )
-                return result.returncode == 0
-        except Exception:
-            return False
 
     @staticmethod
     def _is_cdp_available() -> bool:
@@ -126,259 +101,110 @@ class BrowserAutomation:
 
     @staticmethod
     def _get_chrome_user_data_dir() -> str:
-        """Get the Chrome User Data directory for this OS.
-        
-        On Windows Chrome 136+, Chrome silently ignores --remote-debugging-port
-        when targeting the default user data directory. By using an NTFS directory
-        junction 'UserData_GhostDesk' -> 'User Data', Chrome treats it as a custom
-        directory and enables CDP with zero restrictions, while sharing the exact same
-        logins, cookies, history, and profiles on disk.
-        """
-        import sys, os, subprocess
-        from pathlib import Path
+        """Read the real profile location; never copy cookies or alter the profile."""
         if sys.platform == 'win32':
-            local_app = os.environ.get('LOCALAPPDATA', '')
-            default_dir = os.path.join(local_app, 'Google', 'Chrome', 'User Data')
-            junction_dir = os.path.join(local_app, 'Google', 'Chrome', 'UserData_GhostDesk')
-            if not os.path.exists(junction_dir) and os.path.exists(default_dir):
-                try:
-                    subprocess.run(['cmd', '/c', 'mklink', '/J', junction_dir, default_dir], 
-                                   capture_output=True, check=True)
-                except Exception as e:
-                    print(f"Notice: Could not create junction: {e}")
-                    return default_dir
-            if os.path.exists(junction_dir):
-                return junction_dir
-            return default_dir
-        elif sys.platform == 'darwin':
+            return str(Path(os.environ.get('LOCALAPPDATA', '')) / 'Google' / 'Chrome' / 'User Data')
+        if sys.platform == 'darwin':
             return str(Path.home() / 'Library' / 'Application Support' / 'Google' / 'Chrome')
-        else:
-            return str(Path.home() / '.config' / 'google-chrome')
+        return str(Path.home() / '.config' / 'google-chrome')
 
     @staticmethod
-    def _kill_chrome():
-        """Gracefully close Chrome to release the profile lock without triggering 'Restore pages'."""
-        import sys, subprocess, time
+    def _active_endpoint(user_data_dir):
+        """Chrome 144+ publishes the user-enabled debug endpoint here."""
+        import re
+        file = Path(user_data_dir) / 'DevToolsActivePort'
+        if not file.is_file():
+            return None
+        lines = [line.strip() for line in file.read_text(encoding='utf-8').splitlines() if line.strip()]
+        if len(lines) != 2 or not lines[0].isdigit() or not 0 < int(lines[0]) < 65536:
+            raise RuntimeError('Invalid Chrome debugging endpoint. Toggle Remote debugging in Chrome and retry.')
+        if not re.fullmatch(r'/devtools/browser/[A-Za-z0-9_-]+', lines[1]):
+            raise RuntimeError('Unexpected Chrome debugging endpoint path.')
+        return f'ws://127.0.0.1:{int(lines[0])}{lines[1]}'
 
-        try:
-            if sys.platform == 'win32':
-                # Try graceful close first
-                subprocess.run(['taskkill', '/IM', 'chrome.exe'], 
-                             capture_output=True, timeout=5)
-                time.sleep(1.5)
-                # Check if still running, force kill as needed
-                result = subprocess.run(
-                    ['tasklist', '/FI', 'IMAGENAME eq chrome.exe'],
-                    capture_output=True, text=True, timeout=5
-                )
-                if 'chrome.exe' in result.stdout.lower():
-                    subprocess.run(['taskkill', '/F', '/IM', 'chrome.exe'], 
-                                 capture_output=True, timeout=5)
-                    time.sleep(1.5)
-            else:
-                subprocess.run(['pkill', '-TERM', 'chrome'], capture_output=True, timeout=5)
-                time.sleep(2)
-                subprocess.run(['pkill', '-9', 'chrome'], capture_output=True, timeout=3)
-                time.sleep(1)
-        except Exception as e:
-            print(f"Notice: Chrome kill attempt: {e}")
-
-    @staticmethod
-    def _mark_session_clean(user_data_dir: str, chrome_profile: str = ""):
-        """Patch Chrome's Preferences across all profiles to mark the session as clean.
-        
-        This prevents the 'Restore pages? Chrome didn't shut down correctly' dialog
-        from appearing when Chrome is relaunched after being killed.
-        """
-        import json, glob, os
-        from pathlib import Path
-
-        # 1. Patch target profile and all other profile Preferences
-        pref_pattern = os.path.join(user_data_dir, "*", "Preferences")
-        pref_files = glob.glob(pref_pattern)
-        
-        # Also check direct Default / specified profile
-        target_folder = chrome_profile or "Default"
-        target_pref = os.path.join(user_data_dir, target_folder, "Preferences")
-        if target_pref not in pref_files and os.path.exists(target_pref):
-            pref_files.append(target_pref)
-
-        for pf in pref_files:
+    async def _choose_existing_page(self):
+        pages = [p for c in self._browser.contexts for p in c.pages if not p.is_closed()]
+        candidates = [p for p in pages if p.url.startswith(('https://', 'http://', 'file://'))]
+        chosen = None
+        for page in candidates:
             try:
-                with open(pf, 'r', encoding='utf-8') as f:
-                    prefs = json.load(f)
-                
-                profile = prefs.setdefault('profile', {})
-                profile['exit_type'] = 'Normal'
-                profile['exited_cleanly'] = True
-                
-                session = prefs.setdefault('session', {})
-                session['restore_on_startup'] = 1  # 1 = open new tab page
-                
-                with open(pf, 'w', encoding='utf-8') as f:
-                    json.dump(prefs, f)
+                if await page.evaluate('document.visibilityState') == 'visible':
+                    chosen = page
             except Exception:
-                pass
-
-        # 2. Patch Local State to reset crash counters
-        try:
-            ls_path = os.path.join(user_data_dir, "Local State")
-            if os.path.exists(ls_path):
-                with open(ls_path, 'r', encoding='utf-8') as f:
-                    ls = json.load(f)
-                if 'variations_crash_streak' in ls:
-                    ls['variations_crash_streak'] = 0
-                with open(ls_path, 'w', encoding='utf-8') as f:
-                    json.dump(ls, f)
-        except Exception:
-            pass
-
-    async def _launch_chrome_with_debugging(self, chrome_profile: str = "") -> None:
-        """Launch the user's real Chrome.exe with --remote-debugging-port.
-        
-        This enables Playwright to connect over CDP to the real browser
-        with all sessions, cookies, and logins intact.
-        """
-        import subprocess, time
-
-        chrome_exe = self._find_chrome_exe()
-        user_data_dir = self._get_chrome_user_data_dir()
-
-        # Mark session clean BEFORE launching to suppress "Restore pages?" bubble
-        self._mark_session_clean(user_data_dir, chrome_profile)
-
-        args = [
-            chrome_exe,
-            f"--remote-debugging-port={self.CDP_PORT}",
-            f"--remote-allow-origins=*",
-            f"--user-data-dir={user_data_dir}",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-infobars",
-            "--start-maximized",
-            "--disable-session-crashed-bubble",
-            "--hide-crash-restore-bubble",
-            "--restore-last-session",
-            "--disable-popup-blocking",
-        ]
-
-        if chrome_profile:
-            args.append(f"--profile-directory={chrome_profile}")
-
-        print(f"Launching your real Chrome with debugging on port {self.CDP_PORT}...")
-        print(f"   Profile: {chrome_profile or 'Default'}")
-        print(f"   User Data: {user_data_dir}")
-
-        # Launch Chrome as a detached subprocess
-        if __import__('sys').platform == 'win32':
-            subprocess.Popen(
-                args,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW,
-            )
+                continue
+        chosen = chosen or (candidates[-1] if candidates else (pages[-1] if pages else None))
+        if chosen:
+            self._page, self._context = chosen, chosen.context
         else:
-            subprocess.Popen(
-                args,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-
-        BrowserAutomation._chrome_launched_by_us = True
-
-        # Non-blocking wait for CDP to become available
-        for attempt in range(30):
-            await asyncio.sleep(0.5)
-            if self._is_cdp_available():
-                print(f"   Chrome CDP ready on port {self.CDP_PORT} (took {(attempt + 1) * 0.5:.1f}s)")
-                return
-        raise RuntimeError(f"Chrome did not open CDP port {self.CDP_PORT} within 15 seconds")
+            if not self._browser.contexts:
+                raise RuntimeError('Chrome has no available browser context. Open a tab and retry.')
+            self._context = self._browser.contexts[0]
+            self._page = await self._context.new_page()
 
     async def launch(self, headless: Optional[bool] = None) -> None:
-        """Launch browser by connecting to the user's real Chrome via CDP.
-
-        Flow:
-        1. If Chrome is already running with CDP -> attach directly
-        2. If Chrome is running WITHOUT CDP -> kill it, relaunch with CDP, attach  
-        3. If Chrome is not running -> launch with CDP, attach
-
-        Result: Playwright controls the user's actual Chrome with all logins & cookies.
-        """
-        if self.is_launched:
-            return
-
-        if headless is None:
-            headless = str(get_setting("browser_headless", "false")).lower() == "true"
-
-        # Determine which Chrome profile to use
-        chrome_profile = get_setting("chrome_profile", "")
-        if not chrome_profile:
-            try:
-                import json as _json
-                from pathlib import Path
-                ls_file = Path(self._get_chrome_user_data_dir()) / "Local State"
-                if ls_file.exists():
-                    with open(ls_file, "r", encoding="utf-8") as f:
-                        data = _json.load(f)
-                    info_cache = data.get("profile", {}).get("info_cache", {})
-                    if info_cache:
-                        chrome_profile = list(info_cache.keys())[0]
-            except Exception:
-                pass
-
-        self._playwright = await async_playwright().start()
-
-        # Step 1: Try connecting to an already-running Chrome with CDP
-        if self._is_cdp_available():
-            try:
-                self._browser = await self._playwright.chromium.connect_over_cdp(
-                    f"http://127.0.0.1:{self.CDP_PORT}",
-                )
-                contexts = self._browser.contexts
-                if contexts:
-                    self._context = contexts[0]
-                else:
-                    self._context = await self._browser.new_context()
-                # Always open a fresh tab for automation (don't hijack user's existing tabs)
-                self._page = await self._context.new_page()
-                await asyncio.sleep(1)  # Let Chrome settle
-                print("[CDP] Connected to your running Chrome -- all logins & sessions available!")
+        """Reuse the selected tab. Never restart personal Chrome or silently change profiles."""
+        async with self._launch_lock:
+            if self.is_launched:
                 return
-            except Exception as e:
-                print(f"CDP connect attempt failed ({e}), will relaunch Chrome...")
+            if self._browser and self._browser.is_connected():
+                await self._choose_existing_page()
+                return
+            if self._playwright:
+                await self._playwright.stop()
+                self._playwright = None
+            self._playwright = await async_playwright().start()
+            mode = get_setting('browser_session_mode', 'existing')
+            try:
+                if mode == 'demo':
+                    await self._launch_playwright_fallback('', False if headless is None else headless)
+                    self.session_mode = 'demo'
+                    return
+                endpoint = self._active_endpoint(self._get_chrome_user_data_dir())
+                if not endpoint:
+                    # Also support a Chrome explicitly launched on the conventional CDP port.
+                    import httpx
+                    try:
+                        async with httpx.AsyncClient(trust_env=False, timeout=2) as client:
+                            response = await client.get(f'http://127.0.0.1:{self.CDP_PORT}/json/version')
+                            response.raise_for_status()
+                            metadata = response.json()
+                            if 'Chrome' not in metadata.get('Browser', ''):
+                                raise ValueError('Port is not Chrome')
+                        endpoint = f'http://127.0.0.1:{self.CDP_PORT}'
+                    except Exception:
+                        raise RuntimeError('Open chrome://inspect/#remote-debugging in your signed-in Chrome, enable Remote debugging, then click Connect current Chrome in GhostDesk. Accept Chrome\'s Allow dialog. No browser was restarted.')
+                self._browser = await self._playwright.chromium.connect_over_cdp(endpoint, timeout=60000)
+                await self._choose_existing_page()
+                self.session_mode = 'existing'
+            except Exception:
+                if self._playwright:
+                    await self._playwright.stop()
+                self._playwright = self._browser = self._context = self._page = None
+                self.session_mode = 'disconnected'
+                raise
 
-        # Step 2: Kill existing Chrome (if running) and relaunch with CDP
-        if self._is_chrome_running():
-            print("[WARN] Chrome is running but without remote debugging. Restarting it with CDP enabled...")
-            self._kill_chrome()
+    async def list_tabs(self):
+        import uuid
+        contexts = self._browser.contexts if self._browser else ([self._context] if self._context else [])
+        pages = [p for context in contexts for p in context.pages if not p.is_closed()]
+        self._tab_ids = {key: page for key, page in self._tab_ids.items() if page in pages}
+        result = []
+        for page in pages:
+            key = next((key for key, value in self._tab_ids.items() if value is page), None)
+            if key is None:
+                key = uuid.uuid4().hex
+                self._tab_ids[key] = page
+            try: title = await page.title()
+            except Exception: title = page.url
+            result.append(dict(id=key, title=title, url=page.url, selected=page is self._page))
+        return result
 
-        # Step 3: Launch Chrome with remote debugging
-        try:
-            await self._launch_chrome_with_debugging(chrome_profile)
-        except Exception as e:
-            print(f"Failed to launch Chrome with debugging: {e}")
-            # Last resort: fall back to Playwright-managed browser
-            await self._launch_playwright_fallback(chrome_profile, headless)
-            return
-
-        # Step 4: Connect via CDP
-        try:
-            self._browser = await self._playwright.chromium.connect_over_cdp(
-                f"http://127.0.0.1:{self.CDP_PORT}",
-            )
-            contexts = self._browser.contexts
-            if contexts:
-                self._context = contexts[0]
-            else:
-                self._context = await self._browser.new_context()
-            # Always open a fresh tab for automation
-            self._page = await self._context.new_page()
-            await asyncio.sleep(1)  # Let Chrome settle
-            print(f"[CDP] Controlling your real Chrome (Profile: {chrome_profile or 'Default'}) -- full access to all logged-in sites!")
-        except Exception as e:
-            print(f"CDP connection failed after launch: {e}, falling back to Playwright...")
-            await self._launch_playwright_fallback(chrome_profile, headless)
+    async def select_tab(self, tab_id):
+        page = self._tab_ids.get(tab_id)
+        if page is None or page.is_closed():
+            raise ValueError('That tab was closed. Refresh the tab list.')
+        self._page, self._context = page, page.context
+        await page.bring_to_front()
 
     async def _launch_playwright_fallback(self, chrome_profile: str, headless: bool) -> None:
         """Last-resort fallback: use Playwright's managed browser if CDP fails entirely."""
@@ -416,26 +242,17 @@ class BrowserAutomation:
             self._page = self._context.pages[0]
         else:
             self._page = await self._context.new_page()
-        print("[WARN] Using Playwright fallback browser (logins may not be available)")
+        print("Using the persistent GhostDesk demo browser; sign in here once before the demonstration.")
 
     async def close(self) -> None:
-        """Disconnect from Chrome without killing it (user's browser stays open)."""
-        try:
-            if self._browser:
-                # CDP mode: just disconnect, don't close the browser
-                await self._browser.close()
-            elif self._context:
-                # Playwright fallback mode: close the managed context
-                await self._context.close()
-        except Exception as e:
-            print(f"Browser close notice: {e}")
+        """Disconnect CDP without closing the user's Chrome windows."""
+        if self.session_mode == 'demo' and self._context:
+            await self._context.close()
         if self._playwright:
             await self._playwright.stop()
-        self._page = None
-        self._context = None
-        self._browser = None
-        self._playwright = None
-        print("Browser disconnected (Chrome stays open)")
+        self._playwright = self._browser = self._context = self._page = None
+        self._tab_ids.clear()
+        self.session_mode = 'disconnected'
 
     # --- Core Actions ---
 

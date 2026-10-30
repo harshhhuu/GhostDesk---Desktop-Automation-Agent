@@ -1,0 +1,12 @@
+.workflow-review { background: var(--bg-surface); border: 1px solid var(--border-light); border-radius: 16px; padding: 18px; user-select: text; }
+.workflow-review p { margin: 10px 0; }
+.workflow-url { overflow-wrap: anywhere; color: var(--text-secondary); }
+.workflow-field { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0; }
+.workflow-field span { flex: 1; min-width: 180px; }
+.workflow-field select, .workflow-field input:not([type=checkbox]) { padding: 8px; max-width: 100%; border: 1px solid var(--border-light); border-radius: 6px; }
+.workflow-buttons { display: flex; gap: 10px; margin-top: 16px; }
+.workflow-buttons button { padding: 9px 14px; border-radius: 8px; border: 1px solid var(--border-light); cursor: pointer; }
+.workflow-buttons button:first-child { background: var(--accent-primary); color: white; }
+.workflow-buttons button:disabled { opacity: .5; cursor: default; }
+.workflow-rows { max-height: 260px; overflow: auto; }
+.workflow-rows td, .workflow-rows th { text-align: left; padding: 6px; border-bottom: 1px solid var(--border-light); }

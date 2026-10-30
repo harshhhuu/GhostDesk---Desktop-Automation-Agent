@@ -100,6 +100,12 @@ class AuthPayload(BaseModel):
     displayName: str = ""
     photoURL: str = ""
 
+class BrowserTabPayload(BaseModel):
+    tab_id: str
+
+class ChromeProfilePayload(BaseModel):
+    chrome_profile: str = ""
+
 # --- REST Endpoints ---
 @app.get("/health")
 def health_check():
@@ -109,6 +115,39 @@ def health_check():
 def list_tasks():
     return {"tasks": get_tasks()}
 
+@app.post("/api/browser/connect")
+async def connect_browser_session():
+    """Attach GhostDesk to Chrome that the user already has open and signed in."""
+    browser = get_active_browser()
+    try:
+        await browser.launch()
+        return {"connected": True, "mode": browser.session_mode, "tabs": await browser.list_tabs()}
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+@app.get("/api/browser/tabs")
+async def list_browser_tabs():
+    browser = get_active_browser()
+    if not browser.is_launched:
+        raise HTTPException(status_code=409, detail="Connect Chrome before listing tabs.")
+    try:
+        return {"tabs": await browser.list_tabs(), "selected": browser.page.url}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not read Chrome tabs: {exc}") from exc
+
+@app.post("/api/browser/tabs/select")
+async def select_browser_tab(payload: BrowserTabPayload):
+    browser = get_active_browser()
+    if not browser.is_launched:
+        raise HTTPException(status_code=409, detail="Connect Chrome before selecting a tab.")
+    try:
+        await browser.select_tab(payload.tab_id)
+        return {"selected": browser.page.url, "tabs": await browser.list_tabs()}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not select Chrome tab: {exc}") from exc
+
 @app.get("/api/settings")
 def load_settings():
     api_key = get_setting("gemini_api_key", "")
@@ -117,6 +156,11 @@ def load_settings():
 @app.post("/api/settings")
 def save_settings(payload: SettingsPayload):
     set_setting("gemini_api_key", payload.apiKey)
+    return {"status": "success"}
+
+@app.post("/api/settings/chrome-profile")
+def save_chrome_profile(payload: ChromeProfilePayload):
+    set_setting("chrome_profile", payload.chrome_profile)
     return {"status": "success"}
 
 @app.get("/api/settings/all")
@@ -554,6 +598,18 @@ async def websocket_endpoint(websocket: WebSocket):
                     _active_tasks[task_id_ref] = task_async
                     task_async.add_done_callback(lambda _: _active_tasks.pop(task_id_ref, None))
 
+                elif msg_type == "workflow:respond":
+                    from backend.automation.workflow_support import respond
+                    owner_task = _active_tasks.get(f"latest-{id(websocket)}")
+                    if owner_task and not owner_task.done() and isinstance(payload.get("response"), dict):
+                        respond(payload.get("taskId", ""), payload.get("token", ""), payload["response"])
+
+                elif msg_type == "mail:approve":
+                    from backend.automation.mail_merge import approve
+                    owner_task = _active_tasks.get(f"latest-{id(websocket)}")
+                    if owner_task and not owner_task.done():
+                        approve(payload.get("taskId", ""), payload.get("accepted") is True)
+
                 elif msg_type == "task:cancel":
                     task_id_ref = f"latest-{id(websocket)}"
                     task_async = _active_tasks.get(task_id_ref)
@@ -594,6 +650,12 @@ async def websocket_endpoint(websocket: WebSocket):
     except Exception as e:
         print(f"WebSocket error: {e}")
         manager.disconnect(websocket)
+    finally:
+        # Approval belongs to the initiating connection. Never continue a reviewed
+        # campaign unattended after that connection is lost.
+        owner_task = _active_tasks.get(f"latest-{id(websocket)}")
+        if owner_task and not owner_task.done():
+            owner_task.cancel()
 
 def free_port(port: int):
     """Ensure port is not occupied by an orphaned process from a previous run."""

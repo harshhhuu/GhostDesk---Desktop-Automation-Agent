@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
-import { SendHorizonal, Sparkles, Square, Globe } from 'lucide-react'
+import { SendHorizonal, Sparkles, Square, Globe, RefreshCw, Link2 } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
 import './Chat.css'
 
@@ -10,8 +10,9 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
   const isTaskRunning = useAppStore((s) => s.isTaskRunning)
   const isThinking = useAppStore((s) => s.isThinking)
   const thinkingText = useAppStore((s) => s.thinkingText)
-  const [chromeProfiles, setChromeProfiles] = useState<{ folder: string; name: string; email: string }[]>([])
-  const [selectedProfile, setSelectedProfile] = useState<string>('')
+  const [browserTabs, setBrowserTabs] = useState<{ id: string; title: string; url: string; selected: boolean }[]>([])
+  const [browserStatus, setBrowserStatus] = useState('')
+  const [browserBusy, setBrowserBusy] = useState(false)
 
   useEffect(() => {
     if (!suggestedPrompt) return
@@ -20,33 +21,44 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
     onSuggestionLoaded?.()
   }, [suggestedPrompt, onSuggestionLoaded])
 
-  // Load Chrome profiles on mount
-  useEffect(() => {
-    const loadProfiles = async () => {
-      try {
-        const res = await fetch('http://127.0.0.1:8765/api/chrome/profiles')
-        const data = await res.json()
-        if (data.profiles) setChromeProfiles(data.profiles)
-        if (data.selected) setSelectedProfile(data.selected)
-      } catch (err) {
-        console.error('Failed to load Chrome profiles:', err)
-      }
-    }
-    loadProfiles()
-  }, [])
-
-  const handleProfileChange = async (folder: string) => {
-    setSelectedProfile(folder)
+  const connectChrome = async () => {
+    setBrowserBusy(true)
+    setBrowserStatus('Connecting to your signed-in Chrome…')
     try {
-      await fetch('http://127.0.0.1:8765/api/settings/all', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chrome_profile: folder }),
-      })
-      const ws = useAppStore.getState().wsSendMessage
-      if (ws) ws('settings:update', { chrome_profile: folder })
+      const res = await fetch('http://127.0.0.1:8765/api/browser/connect', { method: 'POST' })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.detail || 'Could not connect to Chrome.')
+      setBrowserTabs(data.tabs || [])
+      setBrowserStatus(`Connected to your Chrome session${data.mode === 'demo' ? ' (demo profile)' : ''}.`)
     } catch (err) {
-      console.error('Failed to save profile selection:', err)
+      setBrowserStatus(err instanceof Error ? err.message : 'Could not connect to Chrome.')
+    } finally {
+      setBrowserBusy(false)
+    }
+  }
+
+  const refreshChromeTabs = async () => {
+    try {
+      const res = await fetch('http://127.0.0.1:8765/api/browser/tabs')
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.detail || 'Could not read Chrome tabs.')
+      setBrowserTabs(data.tabs || [])
+    } catch (err) {
+      setBrowserStatus(err instanceof Error ? err.message : 'Could not read Chrome tabs.')
+    }
+  }
+
+  const selectChromeTab = async (tabId: string) => {
+    try {
+      const res = await fetch('http://127.0.0.1:8765/api/browser/tabs/select', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tab_id: tabId }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.detail || 'Could not select that tab.')
+      setBrowserTabs(data.tabs || [])
+      setBrowserStatus(`Automation will use ${new URL(data.selected).hostname}.`)
+    } catch (err) {
+      setBrowserStatus(err instanceof Error ? err.message : 'Could not select that tab.')
     }
   }
 
@@ -171,27 +183,22 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
   return (
     <div className="input-bar-container">
       {/* Quick Profile Selector Bar */}
-      {chromeProfiles.length > 0 && (
-        <div className="input-profile-bar">
-          <div className="input-profile-pill">
-            <Globe size={12} className="input-profile-icon" />
-            <span className="input-profile-title">Chrome Profile:</span>
-            <select
-              className="input-profile-select"
-              value={selectedProfile}
-              onChange={(e) => handleProfileChange(e.target.value)}
-              title="Chrome profile used for browser automation"
-            >
-              {chromeProfiles.map((p) => (
-                <option key={p.folder} value={p.folder}>
-                  {p.name} {p.email ? `(${p.email})` : ''}
-                </option>
-              ))}
-              <option value="">GhostDesk Isolated (Guest Mode)</option>
+      <div className="input-profile-bar">
+        <div className="input-profile-pill">
+          <Globe size={12} className="input-profile-icon" />
+          <span className="input-profile-title">Chrome:</span>
+          <button className="browser-connect-button" onClick={connectChrome} disabled={browserBusy} title="Attach to your currently open, signed-in Chrome">
+            <Link2 size={13} /> {browserBusy ? 'Connecting…' : 'Connect current Chrome'}
+          </button>
+          {browserTabs.length > 0 && <>
+            <select className="input-profile-select browser-tab-select" value={browserTabs.find(t => t.selected)?.id || ''} onChange={e => selectChromeTab(e.target.value)} title="Choose the Chrome tab GhostDesk will automate">
+              {browserTabs.map(tab => <option key={tab.id} value={tab.id}>{tab.title || tab.url}</option>)}
             </select>
-          </div>
+            <button className="browser-refresh-button" onClick={refreshChromeTabs} title="Refresh Chrome tabs"><RefreshCw size={13} /></button>
+          </>}
         </div>
-      )}
+        {browserStatus && <span className="browser-connection-status" title={browserStatus}>{browserStatus}</span>}
+      </div>
 
       <div className="input-bar">
         <Sparkles size={18} className="input-bar-icon" />

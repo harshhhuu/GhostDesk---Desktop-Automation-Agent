@@ -1,3 +1,5 @@
+import { useWorkflow } from '../components/Chat/WorkflowReview'
+import { useMailCampaign } from '../components/Chat/MailCampaign'
 import { useEffect, useRef, useCallback } from 'react';
 import { useAppStore } from '../stores/appStore';
 import { ChatMessage, Task, PlanStep } from '../stores/types';
@@ -130,6 +132,25 @@ export function useWebSocket() {
             }
             break;
 
+          case 'workflow:review':
+            useWorkflow.getState().setReview(payload);
+            break;
+          case 'workflow:review:closed':
+            if (useWorkflow.getState().review?.token === payload.token) useWorkflow.getState().setReview(null);
+            break;
+          case 'workflow:progress':
+            useWorkflow.getState().setProgress(payload.description);
+            setProgress(payload.index, payload.total, payload.description);
+            if (payload.screenshot) setLatestScreenshot(payload.screenshot);
+            break;
+          case 'mail:preview':
+            useMailCampaign.getState().setPreview(payload);
+            break;
+          case 'mail:progress':
+            useMailCampaign.getState().setProgress(payload.description);
+            setProgress(payload.index, payload.total, payload.description);
+            if (payload.screenshot) setLatestScreenshot(payload.screenshot);
+            break;
           case 'task:step:done':
             {
               // Always update live screenshot for both main app and desktop notch
@@ -153,6 +174,9 @@ export function useWebSocket() {
             break;
 
           case 'task:complete':
+            useWorkflow.getState().setReview(null);
+            useWorkflow.getState().setProgress('');
+            useMailCampaign.getState().setPreview(null);
             const isFailure = payload.status === 'failed' || payload.status === 'cancelled' || !!payload.error;
             setLastTaskStatus(payload.status || (payload.error ? 'failed' : 'completed'));
             setAgentStatus(isFailure ? 'error' : 'idle');

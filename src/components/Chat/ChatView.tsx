@@ -1,3 +1,5 @@
+import WorkflowReview from './WorkflowReview'
+import MailCampaign from './MailCampaign'
 import { useRef, useEffect, useState } from 'react'
 import { Brain, Ghost, CheckCircle2, Loader2, XCircle, Circle } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
@@ -105,6 +107,8 @@ export default function ChatView() {
             </div>
           )}
 
+          <MailCampaign />
+          <WorkflowReview />
           <div ref={messagesEndRef} />
         </div>
       </div>

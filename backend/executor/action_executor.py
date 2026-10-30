@@ -62,12 +62,12 @@ class ActionExecutor:
             "navigate", "click", "type", "extract_text", "screenshot", "scroll",
             "keyboard", "keyboard_combo", "select_option", "check_checkbox",
             "upload_file", "download_file", "new_tab", "switch_tab", "close_tab",
-            "hover", "drag_drop", "go_back", "go_forward"
+            "hover", "drag_drop", "go_back", "go_forward", "bulk_email"
         }
 
         DATA_PRODUCING_TOOLS = {
             "extract_text", "run_command", "run_python", "word_format_document", "office_automation", "file_read",
-            "file_list", "clipboard_get", "list_windows"
+            "file_list", "clipboard_get", "list_windows", "bulk_email", "certificate_workflow", "invoice_dashboard", "form_replay"
         }
         IGNORED_PREFIXES = (
             "Clicked ", "Typed ", "Navigated to ", "Screenshot captured",
@@ -77,7 +77,7 @@ class ActionExecutor:
         )
 
         for step in plan.steps:
-            if await self._is_payment_page():
+            if step.tool not in {"certificate_workflow", "invoice_dashboard", "form_replay"} and await self._is_payment_page():
                 payment_stop = True
                 payment_stop_reason = "The payment page is open. GhostDesk stopped before payment submission."
                 break
@@ -208,7 +208,7 @@ class ActionExecutor:
                 desc = f"{tool_name} {str(arg_val)[:40]}".strip() or f"Execute {step.tool}"
 
             if not verified:
-                if await self._is_payment_page():
+                if step.tool not in {"certificate_workflow", "invoice_dashboard", "form_replay"} and await self._is_payment_page():
                     verified = True
                     payment_stop = True
                     payment_stop_reason = "The booking is ready on the payment page. GhostDesk stopped before payment submission. Review the fare and complete payment yourself if you choose."
@@ -239,7 +239,7 @@ class ActionExecutor:
             }))
             results.append(f"- **Step {step.step}**: {desc} — ✅ *Done*")
 
-            if await self._is_payment_page():
+            if step.tool not in {"certificate_workflow", "invoice_dashboard", "form_replay"} and await self._is_payment_page():
                 payment_stop = True
                 payment_stop_reason = "The booking is ready on the payment page. GhostDesk stopped before payment submission. Review the fare and complete payment yourself if you choose."
                 results.append(f"- 🛡️ **Safe stop:** {payment_stop_reason}")
@@ -300,6 +300,11 @@ class ActionExecutor:
             results.append(f"- 🛡️ **Safe stop:** {payment_stop_reason}")
 
         checklist = f"### Execution Summary ({completed}/{total_steps} steps completed) — {status_label}\n\n" + "\n".join(results)
+
+        # Preserve exact campaign evidence; do not let synthesis invent delivery results.
+        if any(step.tool in {"bulk_email", "certificate_workflow", "invoice_dashboard", "form_replay"} for step in plan.steps):
+            campaign_output = "\n\n".join(item["output"] for item in collected_data if item["tool"] in {"bulk_email", "certificate_workflow", "invoice_dashboard", "form_replay"})
+            return overall_status, (campaign_output + "\n\n" + checklist).strip()
 
         # If data was collected from execution, synthesize a clear direct answer for the user
         if collected_data:
@@ -446,6 +451,10 @@ class ActionExecutor:
             "fill_color": self._tool_fill_color,
             "word_format_document": self._tool_word_format_document,
             "office_automation": self._tool_office_automation,
+            "bulk_email": self._tool_bulk_email,
+            "certificate_workflow": self._tool_certificate_workflow,
+            "invoice_dashboard": self._tool_invoice_dashboard,
+            "form_replay": self._tool_form_replay,
         }
 
         # File & System tools
@@ -890,6 +899,24 @@ target.Save()
             return f"NOT VERIFIED OFFICE: {evidence or 'the requested operation was not confirmed'}"
         return f"VERIFIED OFFICE: {app_name} saved; {evidence}"
 
+    # --- Bulk Email Tool (Excel-to-Gmail Mail Merge) ---
+
+    async def _tool_certificate_workflow(self, args):
+        from backend.automation.certificates import run_certificates
+        return await run_certificates(self, args)
+
+    async def _tool_invoice_dashboard(self, args):
+        from backend.automation.invoice_workflow import run_invoices
+        return await run_invoices(self, args)
+
+    async def _tool_form_replay(self, args):
+        from backend.automation.form_workflow import run_form
+        return await run_form(self, args)
+
+    async def _tool_bulk_email(self, args: Dict[str, Any]) -> str:
+        from backend.automation.mail_merge import run_campaign
+        return await run_campaign(self.browser, self.send, self.task_id, args)
+
     # --- File Tool Implementations ---
 
     async def _tool_file_create(self, args: Dict[str, Any]) -> str:
@@ -951,6 +978,9 @@ target.Save()
             return last_result.startswith("VERIFIED Word document:")
         if step.tool == "office_automation":
             return last_result.startswith("VERIFIED OFFICE:")
+
+        if step.tool in {"certificate_workflow", "invoice_dashboard", "form_replay"}:
+            return last_result.startswith("WORKFLOW_VERIFIED:")
 
         # Tool-specific DOM verification
         if step.tool == "navigate":
@@ -1018,6 +1048,12 @@ target.Save()
         Works for both browser and desktop tasks — uses the appropriate screenshot source.
         Skips verification only for pure file/command tasks with no visual component.
         """
+        if len(plan.steps) == 1 and plan.steps[0].tool == "bulk_email":
+            return "done" if str(getattr(plan.steps[0], "last_result", "")).startswith("Mail merge verified:") else "not_done"
+
+        if len(plan.steps) == 1 and plan.steps[0].tool in {"certificate_workflow", "invoice_dashboard", "form_replay"}:
+            return "done" if str(getattr(plan.steps[0], "last_result", "")).startswith("WORKFLOW_VERIFIED:") else "not_done"
+
         word_format_results = [
             str(getattr(step, "last_result", ""))
             for step in plan.steps
