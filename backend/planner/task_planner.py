@@ -237,6 +237,12 @@ When the user asks to draw a scene, illustration, or objects (e.g. in Microsoft 
 40. **clipboard_set** — Set clipboard text
     args: { "text": "copied text" }
 
+41. **word_format_document** — Apply Word layout and verify actual rendered page count in Microsoft Word
+    args: { "path": "optional document path; omit to use active Word document", "columns": 2, "target_pages": 10 }
+
+42. **office_automation** — Apply and verify a user-requested operation in the active Word, Excel, or PowerPoint file
+    args: { "office_app": "word" | "excel" | "powerpoint", "task": "the exact requested change" }
+
 ---
 
 ## Rules
@@ -246,14 +252,15 @@ When the user asks to draw a scene, illustration, or objects (e.g. in Microsoft 
 3. For desktop tasks, start with **open_app** or **open_folder** or **focus_window**.
 4. When the user asks to see/open/explore a folder or directory (e.g. Downloads, Desktop, Documents), ALWAYS include **open_folder** first so File Explorer visibly opens on their screen, followed by **file_list** to return the file list in chat.
 5. When the user asks to create, modify, or format PowerPoint presentations (.pptx), Excel sheets (.xlsx), or Word docs (.docx):
-   ALWAYS use **run_python** with `openpyxl`, `pptx` (from `pptx import Presentation`, `from pptx.dml.color import RGBColor`), or `python-docx` to generate or update the file reliably.
-   The script should:
+   Use **run_python** with `openpyxl`, `pptx`, or `python-docx` to create new Office files. For an existing Word, Excel, or PowerPoint file, use **office_automation** for the requested native formatting or editing and verify the changed properties through Office COM. For Word requests specifying columns or an exact page count, use **word_format_document**, which checks the rendered count and adds relevant continuation content when requested. Never claim success based only on a script printing a success sentence.
+   For new files, the script should:
    a) Locate or set the target file path (save on Desktop: `Path.home() / 'Desktop' / filename` or `get_system_path('desktop')`)
    b) Close any active PowerPoint/Excel process if editing an existing file to release file lock (`subprocess.run(['taskkill', '/IM', 'EXCEL.EXE', '/F'], capture_output=True)`)
    c) Write exactly the columns, data, or slides requested by the user
    d) Save the file (`wb.save(file_path)` / `prs.save(file_path)`)
    e) ALWAYS follow file creation/modification with an **open_app** step with the file path (or `run_python` calling `os.startfile(file_path)`) so Microsoft Excel, PowerPoint, or Word VISIBLY launches on the user's desktop!
    f) Add a brief **wait** step (`{"seconds": 2}`) so the application window finishes loading in the foreground, allowing Live View to display the live document!
+   For any formatting or editing request on an existing Office file, focus that same file and call `office_automation` with its app and the user's exact requested change. For Word columns/page-count requests, call `word_format_document`. Treat only verified Office property results as success. Do not add content unless the user requests it; never fabricate measurements, experiments, or citations.
 6. When the user asks to write/type in a simple app (like Notepad), use **open_app** → **desktop_type** → **desktop_hotkey** (for saving).
 7. Use descriptive CSS selectors for web tasks. Prefer IDs > names > aria-labels > text content.
 8. Only add a **screenshot** step if the user explicitly asks to see or verify something.
@@ -263,7 +270,7 @@ When the user asks to draw a scene, illustration, or objects (e.g. in Microsoft 
 12. For Google Docs/Sheets editing in browser, use **keyboard_combo** for Ctrl+A, Ctrl+C, Ctrl+V shortcuts.
 13. For file organization tasks, use **file_list** first to see what's there, then **file_move**.
 14. When screen context shows the user is already in an app (e.g. Excel with "5_Columns"), do NOT open a new instance or create a new file. Use **focus_window** to ensure focus, then interact directly with the EXISTING open file/window.
-15. **CRITICAL for follow-up Office tasks**: If the user previously created or opened a file (check conversation history AND screen context window title), ALL follow-up commands about that same document type MUST modify the SAME file. Extract the file path from history or use `win32com.client.GetActiveObject()` via **run_python** to get the active workbook/document. NEVER create a new file when the user is clearly continuing work on an existing one.
+15. **CRITICAL for follow-up Office tasks**: If the user previously created or opened a file (check conversation history AND screen context window title), ALL follow-up commands about that same document type MUST modify the SAME file. For an existing Word document use `word_format_document` on the active Word document; NEVER create a new file when the user is clearly continuing work on an existing one.
 16. **Drawing in Paint**: When the user wants to draw shapes or sketch in Microsoft Paint:
     - If Paint is NOT open, use **open_app** with `{"name": "mspaint"}` first, followed by a brief **wait** (`{"seconds": 2}`).
     - If Paint is ALREADY open (check screen context), use **focus_window** with `{"title": "Paint"}` first.
