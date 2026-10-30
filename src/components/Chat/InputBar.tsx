@@ -3,7 +3,7 @@ import { SendHorizonal, Sparkles, Square, Globe, RefreshCw, Link2 } from 'lucide
 import { useAppStore } from '../../stores/appStore'
 import './Chat.css'
 
-export default function InputBar() {
+export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { suggestedPrompt?: string; onSuggestionLoaded?: () => void }) {
   const [input, setInput] = useState('')
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const addMessage = useAppStore((s) => s.addMessage)
@@ -14,6 +14,13 @@ export default function InputBar() {
   const [browserStatus, setBrowserStatus] = useState('')
   const [browserBusy, setBrowserBusy] = useState(false)
   const [isChromeConnected, setIsChromeConnected] = useState(false)
+
+  useEffect(() => {
+    if (!suggestedPrompt) return
+    setInput(suggestedPrompt)
+    inputRef.current?.focus()
+    onSuggestionLoaded?.()
+  }, [suggestedPrompt, onSuggestionLoaded])
 
   const connectChrome = async () => {
     setBrowserBusy(true)
