@@ -33,7 +33,7 @@ class AttachmentTests(unittest.IsolatedAsyncioTestCase):
                 page = await chromium.new_page()
                 await page.set_content(HTML)
                 class Browser:
-                    async def launch(self): pass
+                    async def launch(self, target_url=None): pass
                     async def get_current_url(self): return 'https://mail.google.com/mail/u/0/#inbox'
                     async def screenshot(self): return ''
                 browser = Browser()
@@ -41,7 +41,7 @@ class AttachmentTests(unittest.IsolatedAsyncioTestCase):
                 async def send(event):
                     if event['type'] == 'mail:preview':
                         self.assertEqual(event['payload']['contacts'][0]['attachment'], str(root/'certificate.pdf'))
-                        approve('attachment-test', True)
+                        approve(event['payload']['taskId'], True)
                 with patch('backend.automation.mail_merge.APP_DATA_DIR', root):
                     result = await run_campaign(browser, send, 'attachment-test', dict(excel_path=str(path), subject='Demo', body='Dear {{Name}}', update_tracking=True))
                     self.assertTrue(result.startswith('Mail merge verified:'), result)
@@ -52,6 +52,11 @@ class AttachmentTests(unittest.IsolatedAsyncioTestCase):
                     # Explicit workbook status exclusion prevents a second attempt.
                     with self.assertRaisesRegex(ValueError, 'No eligible'):
                         await run_campaign(browser, send, 'attachment-test', dict(excel_path=str(path), subject='Demo', body='Dear {{Name}}'))
+                    # Explicit resend includes the Sent row but still uses a fresh approval.
+                    await page.evaluate("document.querySelector('#notice').hidden=true")
+                    result = await run_campaign(browser, send, 'resend-test', dict(excel_path=str(path), subject='Demo', body='Dear {{Name}}', resend_as_new_campaign=True))
+                    self.assertTrue(result.startswith('Mail merge verified:'), result)
+                    self.assertEqual(await page.evaluate('window.sent'), 2)
                 await chromium.close()
 
 if __name__ == '__main__': unittest.main()

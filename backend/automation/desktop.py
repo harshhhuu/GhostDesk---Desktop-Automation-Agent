@@ -1290,16 +1290,10 @@ class DesktopAutomation:
             return f"Failed to create file: {e}"
 
     async def read_file(self, path: str) -> str:
-        """Read the contents of a text file."""
+        """Extract real text from supported documents rather than decoding binary files."""
         try:
-            file_path = Path(path).expanduser()
-            if not file_path.exists():
-                return f"Failed: File not found: {path}"
-            content = file_path.read_text(encoding="utf-8", errors="replace")
-            # Truncate very large files
-            if len(content) > 5000:
-                return content[:5000] + f"\n\n... (truncated, {len(content)} chars total)"
-            return content
+            from backend.attachment_content import read_document_text
+            return await asyncio.to_thread(read_document_text, path)
         except Exception as e:
             return f"Failed to read file: {e}"
 

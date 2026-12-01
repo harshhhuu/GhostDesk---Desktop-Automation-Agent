@@ -15,13 +15,49 @@ from .workflow_support import resolve_workbook_path
 pending = {}
 
 
+def requests_new_campaign(command):
+    """Recognize an explicit resend instruction from the current user command only."""
+    instruction = re.search(r'\bresend\s+as\s+(?:a\s+)?new\s+campaign\b', command, re.I)
+    if not instruction:
+        return False
+    prefix = command[max(0, instruction.start() - 60):instruction.start()]
+    return not re.search(r"\b(?:don't|do not|never|not|avoid)\b[^.!?\n]*$", prefix, re.I)
+
+
+def filter_journal(journal, contacts, sender, campaign_id=None):
+    eligible, skipped = [], []
+    for contact in contacts:
+        content = [sender, contact['email'].lower(), contact['subject'], contact['body']]
+        if contact.get('attachment_hash'):
+            content.append(contact['attachment_hash'])
+        base_id = hashlib.sha256(json.dumps(content).encode()).hexdigest()
+        contact['base_id'] = base_id
+        contact['id'] = hashlib.sha256(f'{base_id}:{campaign_id}'.encode()).hexdigest() if campaign_id else base_id
+        previous = journal.execute('SELECT status FROM deliveries WHERE id=?', (base_id,)).fetchone()
+        current = journal.execute('SELECT status FROM deliveries WHERE id=?', (contact['id'],)).fetchone()
+        # Resending confirmed sends is intentional; an unresolved send is still blocked.
+        blocked = (previous and previous[0] in {'sending', 'uncertain'}) or (current and current[0] in {'sent', 'sending', 'uncertain'})
+        if blocked:
+            state = (current or previous)[0]
+            skipped.append(f"{contact['email']}: {state} in send journal; excluded to prevent duplicates")
+        else:
+            eligible.append(contact)
+    return eligible, skipped
+
+
 def approve(task_id, accepted):
     future = pending.get(task_id)
     if future and not future.done():
         future.set_result(accepted is True)
 
 
-def read_contacts(path, subject, body):
+def request_resend_preview(task_id):
+    future = pending.get(task_id)
+    if future and not future.done():
+        future.set_result('resend_preview')
+
+
+def read_contacts(path, subject, body, resend_as_new_campaign=False):
     if not path.strip():
         raise ValueError("Provide the Excel workbook path.")
     path = resolve_workbook_path(path)
@@ -44,7 +80,8 @@ def read_contacts(path, subject, body):
         data = dict(zip(headers, [str(value or '').strip() for value in row]))
         email = data.get('email', '')
         reason = ''
-        if data.get('status', '').lower() in {'sent', 'skip', 'already sent'}:
+        status = data.get('status', '').lower()
+        if status == 'skip' or (status in {'sent', 'already sent'} and not resend_as_new_campaign):
             reason = 'already sent / excluded'
         elif not re.fullmatch(r'[^\s@,;<>]+@[^\s@,;<>]+\.[A-Za-z]{2,}', email):
             reason = 'invalid or missing email'
@@ -89,7 +126,8 @@ async def run_campaign(browser, send, task_id, args):
         return 'Failed: Provide the exact subject and body; previous email content is not inferred.'
     excel_path = resolve_workbook_path(str(args.get('excel_path', '')))
     args = {**args, 'excel_path': str(excel_path)}
-    contacts, skipped = read_contacts(str(excel_path), subject, body)
+    new_campaign = args.get('resend_as_new_campaign') is True
+    contacts, skipped = read_contacts(str(excel_path), subject, body, new_campaign)
     await browser.launch(target_url='https://mail.google.com/mail/u/0/#inbox')
     if urlparse(await browser.get_current_url()).hostname != 'mail.google.com':
         await browser.navigate('https://mail.google.com/mail/u/0/#inbox')
@@ -107,6 +145,9 @@ async def run_campaign(browser, send, task_id, args):
     tracking_warnings = []
     def record(contact, status, detail=''):
         journal.execute('INSERT OR REPLACE INTO deliveries VALUES (?,?,?,?)', (contact['id'], contact['email'], status, detail))
+        # Preserve each campaign receipt and the default duplicate-prevention lookup.
+        if contact['id'] != contact['base_id']:
+            journal.execute('INSERT OR REPLACE INTO deliveries VALUES (?,?,?,?)', (contact['base_id'], contact['email'], status, detail))
         journal.commit()
         if args.get('update_tracking') is True:
             try:
@@ -121,25 +162,32 @@ async def run_campaign(browser, send, task_id, args):
                 temp.replace(args['excel_path'])
             except Exception as exc:
                 tracking_warnings.append(f"Tracking row {contact['row']} could not be updated: {exc}. Send journal remains authoritative.")
-    eligible = []
-    for contact in contacts:
-        contact['id'] = hashlib.sha256(json.dumps([sender, contact['email'].lower(), contact['subject'], contact['body']] + ([contact['attachment_hash']] if contact.get('attachment_hash') else [])).encode()).hexdigest()
-        previous = journal.execute('SELECT status FROM deliveries WHERE id=?', (contact['id'],)).fetchone()
-        if previous and previous[0] in {'sent', 'sending', 'uncertain'}:
-            skipped.append(f"{contact['email']}: {previous[0]} in send journal; excluded to prevent duplicates")
-        else:
-            eligible.append(contact)
-    contacts = eligible
+    source_contacts = contacts
+    source_skipped = list(skipped)
+    contacts, journal_skipped = filter_journal(journal, contacts, sender, task_id if new_campaign else None)
+    skipped.extend(journal_skipped)
     dummy = any(c['email'].rsplit('@', 1)[1].lower() in {'example.com', 'example.org', 'example.net'} or c['email'].lower().endswith(('.test', '.invalid')) for c in contacts)
     future = asyncio.get_running_loop().create_future()
     pending[task_id] = future
     try:
-        await send(create_envelope('mail:preview', dict(taskId=task_id, sender=sender, contacts=contacts, skipped=skipped, canSend=bool(contacts) and not dummy)))
-        try:
-            accepted = await asyncio.wait_for(future, timeout=600)
-        except asyncio.TimeoutError:
-            return 'Failed: Campaign review expired after ten minutes; no emails were sent.'
-        if not accepted or dummy or not contacts:
+        while True:
+            blocked_reason = ('No eligible recipients remain. See excluded rows above.' if not contacts else
+                              'Replace demo addresses with intended recipients in Excel before sending.' if dummy else '')
+            await send(create_envelope('mail:preview', dict(taskId=task_id, sender=sender, contacts=contacts, skipped=skipped, canSend=bool(contacts) and not dummy, newCampaign=new_campaign, canResend=bool(journal_skipped) and not new_campaign, blockedReason=blocked_reason)))
+            try:
+                accepted = await asyncio.wait_for(future, timeout=600)
+            except asyncio.TimeoutError:
+                return 'Failed: Campaign review expired after ten minutes; no emails were sent.'
+            if accepted == 'resend_preview' and not new_campaign:
+                new_campaign = True
+                contacts, journal_skipped = filter_journal(journal, source_contacts, sender, task_id)
+                skipped = source_skipped + journal_skipped
+                dummy = any(c['email'].rsplit('@', 1)[1].lower() in {'example.com', 'example.org', 'example.net'} or c['email'].lower().endswith(('.test', '.invalid')) for c in contacts)
+                future = asyncio.get_running_loop().create_future()
+                pending[task_id] = future
+                continue  # A rebuilt preview always requires a separate approval.
+            break
+        if accepted is not True or dummy or not contacts:
             return 'Failed: Campaign was not sent. Review cancelled, or the list contains demo addresses/no eligible recipients.'
         if await page.locator('[role="dialog"]:visible').count():
             return 'Failed: Close existing Gmail compose dialogs before starting the campaign.'

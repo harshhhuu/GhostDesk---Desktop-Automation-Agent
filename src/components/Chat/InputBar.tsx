@@ -1,11 +1,25 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
-import { SendHorizonal, Sparkles, Square, Globe, RefreshCw, Link2 } from 'lucide-react'
+import { SendHorizonal, Sparkles, Square, Globe, RefreshCw, Link2, Paperclip, X, FileText, Image as ImageIcon } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
 import './Chat.css'
+
+interface TaskAttachment {
+  id: string
+  name: string
+  path: string
+  mime_type: string
+  size: number
+}
+
+const MAX_FILES = 5
+const MAX_FILE_SIZE = 20 * 1024 * 1024
+const MAX_TOTAL_SIZE = 50 * 1024 * 1024
+const ACCEPTED_FILES = '.pdf,.docx,.xlsx,.xlsm,.pptx,.csv,.txt,.md,.json,.png,.jpg,.jpeg,.webp'
 
 export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { suggestedPrompt?: string; onSuggestionLoaded?: () => void }) {
   const [input, setInput] = useState('')
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const addMessage = useAppStore((s) => s.addMessage)
   const isTaskRunning = useAppStore((s) => s.isTaskRunning)
   const isThinking = useAppStore((s) => s.isThinking)
@@ -14,6 +28,9 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
   const [browserStatus, setBrowserStatus] = useState('')
   const [browserBusy, setBrowserBusy] = useState(false)
   const [isChromeConnected, setIsChromeConnected] = useState(false)
+  const [attachments, setAttachments] = useState<TaskAttachment[]>([])
+  const [isUploading, setIsUploading] = useState(false)
+  const [attachmentError, setAttachmentError] = useState('')
 
   useEffect(() => {
     if (!suggestedPrompt) return
@@ -93,13 +110,17 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
 
   const handleSend = useCallback(async () => {
     const text = input.trim()
-    if (!text || isTaskRunning) return
+    if ((!text && attachments.length === 0) || isTaskRunning || isUploading) return
+    const taskCommand = text || 'Please inspect the attached file(s) and help me with them.'
+    const visibleMessage = attachments.length
+      ? `${taskCommand}\n\n${attachments.map(file => `📎 ${file.name}`).join('\n')}`
+      : taskCommand
 
     // Add user message locally for immediate UI update
     addMessage({
       id: `msg-${Date.now()}`,
       role: 'user',
-      content: text,
+      content: visibleMessage,
       timestamp: new Date()
     })
 
@@ -114,7 +135,7 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
     // If no conversation is active, auto-create one from the prompt
     if (!conversationId) {
       conversationId = `conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-      const autoTitle = text.length > 36 ? text.substring(0, 36) + '...' : text
+      const autoTitle = taskCommand.length > 36 ? taskCommand.substring(0, 36) + '...' : taskCommand
       const newConv = {
         id: conversationId,
         user_id: userId,
@@ -138,7 +159,7 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
 
     let sent = false
     if (wsSendMessage) {
-      sent = wsSendMessage('task:start', { command: text, conversation_id: conversationId, user_id: userId })
+      sent = wsSendMessage('task:start', { command: taskCommand, attachments, conversation_id: conversationId, user_id: userId })
     }
     
     if (!sent) {
@@ -148,13 +169,16 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
         content: "⚠️ **Connection Notice**: GhostDesk backend is currently reconnecting or busy. Please make sure the Python server is running, or wait a few seconds and send your message again.",
         timestamp: new Date()
       })
+    } else {
+      setAttachments([])
+      setAttachmentError('')
     }
 
     // Auto-update conversation title if it was "New Chat"
     const convs = useAppStore.getState().conversations
     const activeConv = convs.find(c => c.id === conversationId)
     if (activeConv && activeConv.title === 'New Chat' && conversationId) {
-      const newTitle = text.length > 40 ? text.substring(0, 40) + '...' : text
+      const newTitle = taskCommand.length > 40 ? taskCommand.substring(0, 40) + '...' : taskCommand
       useAppStore.getState().updateConversationTitle(conversationId, newTitle)
       // Update in backend too
       fetch(`http://127.0.0.1:8765/api/conversations/${conversationId}`, {
@@ -168,7 +192,60 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
     if (inputRef.current) {
       inputRef.current.style.height = 'auto'
     }
-  }, [input, isTaskRunning, addMessage])
+  }, [input, attachments, isTaskRunning, isUploading, addMessage])
+
+  const handleFiles = async (fileList: FileList | File[]) => {
+    if (isUploading) return
+    const selected = Array.from(fileList)
+    setAttachmentError('')
+    if (attachments.length + selected.length > MAX_FILES) {
+      setAttachmentError(`Attach up to ${MAX_FILES} files per task.`)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      return
+    }
+    if (attachments.reduce((sum, file) => sum + file.size, 0) + selected.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_SIZE) {
+      setAttachmentError('Attachments can total up to 50 MB per task.')
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      return
+    }
+    for (const file of selected) {
+      if (file.size > MAX_FILE_SIZE) {
+        setAttachmentError(`${file.name} is larger than the 20 MB per-file limit.`)
+        if (fileInputRef.current) fileInputRef.current.value = ''
+        return
+      }
+      const ext = file.name.toLowerCase().split('.').pop()
+      if (!ext || !ACCEPTED_FILES.split(',').some(item => item === `.${ext}`)) {
+        setAttachmentError(`${file.name} is not a supported file type.`)
+        if (fileInputRef.current) fileInputRef.current.value = ''
+        return
+      }
+    }
+
+    setIsUploading(true)
+    try {
+      for (const file of selected) {
+        const response = await fetch('http://127.0.0.1:8765/api/attachments', {
+          method: 'POST',
+          headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
+          body: file,
+        })
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.detail || `Could not attach ${file.name}.`)
+        setAttachments(current => [...current, data as TaskAttachment])
+      }
+    } catch (error) {
+      setAttachmentError(error instanceof Error ? error.message : 'Could not upload the selected file.')
+    } finally {
+      setIsUploading(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
+
+  const removeAttachment = (id: string) => {
+    setAttachments(current => current.filter(file => file.id !== id))
+    fetch(`http://127.0.0.1:8765/api/attachments/${id}`, { method: 'DELETE' }).catch(() => undefined)
+  }
 
   const handleStop = useCallback(() => {
     const wsSendMessage = useAppStore.getState().wsSendMessage
@@ -200,7 +277,15 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
   }
 
   return (
-    <div className="input-bar-container">
+    <div
+      className={`input-bar-container${isUploading ? ' is-uploading' : ''}`}
+      onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() }}
+      onDrop={event => {
+        if (!event.dataTransfer.files.length) return
+        event.preventDefault()
+        void handleFiles(event.dataTransfer.files)
+      }}
+    >
       {/* Quick Profile Selector Bar */}
       <div className="input-profile-bar">
         <div className="input-profile-pill">
@@ -219,8 +304,26 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
         {browserStatus && <span className="browser-connection-status" title={browserStatus}>{browserStatus}</span>}
       </div>
 
+      {attachments.length > 0 && (
+        <div className="attachment-list" aria-label="Attached files">
+          {attachments.map(file => (
+            <span className="attachment-chip" key={file.id} title={`${file.name} · stored on this device`}>
+              {file.mime_type.startsWith('image/') ? <ImageIcon size={14} /> : <FileText size={14} />}
+              <span>{file.name}</span>
+              <button type="button" onClick={() => removeAttachment(file.id)} aria-label={`Remove ${file.name}`} title="Remove attachment"><X size={13} /></button>
+            </span>
+          ))}
+        </div>
+      )}
+      {isUploading && <span className="attachment-uploading" role="status">Adding files to this task…</span>}
+      {attachmentError && <div className="attachment-error" role="alert">{attachmentError}</div>}
+
       <div className="input-bar">
         <Sparkles size={18} className="input-bar-icon" />
+        <button type="button" className="input-attach-button" onClick={() => fileInputRef.current?.click()} disabled={isTaskRunning || isUploading || attachments.length >= MAX_FILES} title="Attach files (PDF, Office documents, text, images; up to 5 files, 20 MB each)">
+          <Paperclip size={17} />
+        </button>
+        <input ref={fileInputRef} className="attachment-file-input" type="file" accept={ACCEPTED_FILES} multiple onChange={event => event.target.files && void handleFiles(event.target.files)} />
         <textarea
           ref={inputRef}
           className="input-bar-input"
@@ -235,7 +338,7 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
           onChange={handleInput}
           onKeyDown={handleKeyDown}
           rows={1}
-          disabled={isTaskRunning}
+          disabled={isTaskRunning || isUploading}
         />
         {isTaskRunning ? (
           <button
@@ -249,7 +352,7 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
           <button
             className={`input-bar-send ${input.trim() ? 'active' : ''}`}
             onClick={handleSend}
-            disabled={!input.trim()}
+            disabled={(!input.trim() && attachments.length === 0) || isUploading}
             title="Send (Enter)"
           >
             <SendHorizonal size={18} strokeWidth={2} />

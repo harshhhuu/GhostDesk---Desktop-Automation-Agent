@@ -610,6 +610,85 @@
   transition: border-color 200ms ease, box-shadow 200ms ease;
 }
 
+.attachment-file-input { display: none; }
+
+.input-attach-button {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: color 150ms ease, background 150ms ease;
+}
+
+.input-attach-button:hover:not(:disabled) {
+  color: var(--accent-primary);
+  background: var(--accent-ultra-light);
+}
+
+.input-attach-button:disabled { opacity: .45; cursor: default; }
+
+.attachment-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  width: min(100%, 720px);
+  padding: 0 4px;
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 230px;
+  padding: 5px 7px 5px 9px;
+  border: 1px solid rgba(var(--accent-rgb), .18);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .92);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.attachment-chip > svg { flex: 0 0 auto; color: var(--accent-primary); }
+.attachment-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.attachment-chip button {
+  width: 20px;
+  height: 20px;
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.attachment-chip button:hover { background: var(--accent-ultra-light); color: var(--accent-primary); }
+
+.attachment-error {
+  width: min(100%, 720px);
+  padding: 0 4px;
+  color: var(--status-error);
+  font-size: 11px;
+}
+
+.attachment-uploading {
+  width: min(100%, 720px);
+  padding: 0 4px;
+  color: var(--accent-primary);
+  font-size: 11px;
+}
+
+.input-bar-container.is-uploading .input-bar { border-color: var(--accent-light); }
+
 .input-bar:focus-within {
   border-color: var(--accent-primary);
   box-shadow: 0 0 0 3px rgba(139, 126, 200, 0.18), var(--shadow-sm);
