@@ -1,20 +1,25 @@
-## What does this PR do?
+The user-facing change and why:
 
-<!-- Describe what you changed and why -->
+## Changes
 
-## Checklist
+- [ ] App / UI
+- [ ] Backend / automation
+- [ ] Docs / tooling
 
-- [ ] My code follows the project's CSS design system (uses `var(--...)` tokens, not hardcoded colors)
-- [ ] I have tested my changes locally (`npm run dev` works)
-- [ ] I have not modified files outside my assigned module
-- [ ] I have added comments for complex logic
-- [ ] Screenshots attached (if UI changes)
+## Verification
 
-## Screenshots (if applicable)
+Commands run and results:
 
-<!-- Paste screenshots here -->
+## Automation impact
 
-## Related Task
+- [ ] No external or destructive action is introduced.
+- [ ] If this changes an automation workflow, I documented its scope, review step, and side effects.
+- [ ] I used synthetic or explicitly authorized data.
 
-<!-- Which task from the implementation plan does this PR address? -->
-Phase: ___ | Week: ___ | Module: ___
+## Screenshots (UI changes)
+
+<!-- Add before/after screenshots when useful. -->
+
+## Related issue or project task
+
+<!-- Link it here, if applicable. -->

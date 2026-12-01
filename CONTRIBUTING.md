@@ -1,56 +1,48 @@
 # Contributing to GhostDesk
 
-## Setup
+Thanks for helping improve GhostDesk. Start with the setup instructions in the [README](README.md), then check the [guided workflow docs](docs/GUIDED_WORKFLOWS.md) before changing an automation workflow.
+
+## Development flow
+
+The team uses `test` as its integration branch. Create a focused branch from the latest `test` and open a pull request back to `test`:
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/ghostdesk.git
-cd ghostdesk
-npm install
-npm run dev          # starts Electron app
+git checkout test
+git pull origin test
+git checkout -b feature/short-description
 ```
 
-## Branch Rules
+Use `fix/short-description` for bug fixes. Avoid pushing directly to `main` or `test`; the project lead merges reviewed pull requests.
 
-- **Never push directly to `main` or `test`**
-- Always create a feature branch from `test`:
-  ```bash
-  git checkout test
-  git pull origin test
-  git checkout -b feature/your-task-name
-  ```
-- When done, push and create a PR to `test`
-- Only the project lead merges PRs
+## Before opening a pull request
 
-## Naming Conventions
+- Describe the user-facing change and its reason.
+- Run the relevant checks and include the commands and results in the PR.
+- For UI changes, include before/after screenshots when useful.
+- For automation changes, document what was exercised and use synthetic or explicitly authorized data.
+- Update docs when behavior, setup, or workflow limits change.
+- Keep credentials, browser profiles, databases, and generated user data out of commits.
 
-| Type | Pattern | Example |
-|------|---------|---------|
-| Feature branch | `feature/module-description` | `feature/frontend-chat-polish` |
-| Bug fix branch | `fix/short-description` | `fix/sidebar-overflow` |
-| Commit message | `type: short description` | `feat: add live view screenshot feed` |
+The repository's pull request template includes a short review checklist. CI currently runs a TypeScript check and Electron build on Windows.
 
-### Commit Types
-- `feat:` — New feature
-- `fix:` — Bug fix
-- `style:` — CSS/styling changes (no logic change)
-- `refactor:` — Code restructuring (no behavior change)
-- `docs:` — Documentation only
-- `test:` — Adding tests
+## Commit messages
 
-## Code Style
+Use a short conventional prefix where practical:
 
-- **CSS**: Use design system variables (`var(--accent-primary)`), never hardcoded colors
-- **React**: Functional components only, use Zustand for state
-- **TypeScript**: Strict mode, no `any` types
-- **Python**: Type hints on all functions, async/await for I/O
+| Prefix | Use |
+| --- | --- |
+| `feat:` | Add a feature |
+| `fix:` | Correct a defect |
+| `docs:` | Change documentation |
+| `style:` | Change presentation without behavior changes |
+| `refactor:` | Restructure code without behavior changes |
+| `test:` | Add or update tests |
 
-## Module Ownership
+## Code conventions
 
-Stay in your assigned module. Don't modify files in other modules without discussing first.
+- React components use function components and the existing Zustand store patterns.
+- Reuse CSS design tokens from `src/index.css` instead of introducing one-off colors.
+- Keep Electron renderer access behind the preload bridge.
+- Follow the neighboring code style and keep changes scoped to the feature.
 
-```
-Member 2 → src/components/**, src/*.css
-Member 3 → backend/**
-Member 4 → backend/automation/**, backend/desktop/**
-Lead      → backend/core/**, electron/**, architecture decisions
-```
+If a workflow can send a message, submit a form, or alter a real desktop file, preserve its review and approval steps and describe the expected side effects in the documentation.

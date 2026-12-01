@@ -1,4 +1,4 @@
-name: CI — Lint & Build Check
+name: CI — TypeScript & Build
 
 on:
   pull_request:
