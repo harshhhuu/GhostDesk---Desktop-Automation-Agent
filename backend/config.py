@@ -28,5 +28,5 @@ DB_PATH = APP_DATA_DIR / "ghostdesk.db"
 SCHEMA_PATH = Path(__file__).parent / "db" / "schema.sql"
 
 # LLM Configuration
-DEFAULT_MODEL = "gemini-2.0-flash"
-FALLBACK_MODEL = "llama3.1:8b"
+DEFAULT_MODEL = "gemini-3.5-flash"
+FALLBACK_MODEL = "gemini-3.5-flash-lite"

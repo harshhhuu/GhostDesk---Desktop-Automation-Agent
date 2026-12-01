@@ -13,9 +13,11 @@
 
   /* Accent (Ghost Purple) */
   --accent-primary: #8B7EC8;
+  --accent-rgb: 139, 126, 200;
   --accent-light: #B8AEE0;
   --accent-ultra-light: #EDE9F7;
   --accent-gradient: linear-gradient(135deg, #8B7EC8, #A78BFA, #C4B5FD);
+  --bg-body: var(--bg-primary);
 
   /* Status Colors (Pastel) */
   --status-working: #6DCB8B;
@@ -97,6 +99,13 @@ body {
 }
 
 /* ── App Layout ── */
+body:has(.desktop-notch),
+#root:has(.desktop-notch) {
+  background: transparent !important;
+  overflow: hidden !important;
+  user-select: none;
+}
+
 #root {
   width: 100vw;
   height: 100vh;
@@ -129,6 +138,7 @@ body {
   background: var(--bg-secondary);
   border-bottom: 1px solid var(--border-light);
   z-index: 100;
+  position: relative;
 }
 
 .titlebar-title {
@@ -226,10 +236,15 @@ body {
 }
 
 /* ── Focus Visible ── */
-:focus-visible {
+:focus-visible:not(input):not(textarea) {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
+}
+
+input:focus-visible,
+textarea:focus-visible {
+  outline: none;
 }
 
 /* ── Selection ── */

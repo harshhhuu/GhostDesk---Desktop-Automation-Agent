@@ -1,7 +1,9 @@
 import Markdown from 'react-markdown'
-import { Ghost, User, CheckCircle2, Circle, Loader2 } from 'lucide-react'
+import remarkGfm from 'remark-gfm'
+import { Ghost, User, CheckCircle2, Circle, Loader2, Brain, ChevronDown, XCircle, Copy, Check } from 'lucide-react'
 import type { ChatMessage } from '../../stores/types'
 import './Chat.css'
+import { useState } from 'react'
 
 interface Props {
   message: ChatMessage
@@ -11,6 +13,33 @@ interface Props {
 export default function MessageBubble({ message, index }: Props) {
   const isUser = message.role === 'user'
   const isSystem = message.role === 'system'
+  const [copied, setCopied] = useState(false)
+
+  const copyPrompt = async () => {
+    let didCopy = false
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard API unavailable')
+      await navigator.clipboard.writeText(message.content)
+      didCopy = true
+    } catch {
+      const textarea = document.createElement('textarea')
+      textarea.value = message.content
+      textarea.setAttribute('readonly', '')
+      textarea.style.position = 'fixed'
+      textarea.style.opacity = '0'
+      textarea.style.userSelect = 'text'
+      document.body.appendChild(textarea)
+      textarea.select()
+      didCopy = document.execCommand('copy')
+      textarea.remove()
+    }
+    if (didCopy) {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1400)
+    } else {
+      console.error('Could not copy prompt to clipboard.')
+    }
+  }
 
   return (
     <div
@@ -25,10 +54,36 @@ export default function MessageBubble({ message, index }: Props) {
       )}
 
       <div className={`message-bubble ${isUser ? 'bubble-user' : 'bubble-assistant'}`}>
+        {/* Collapsible Thinking/Reasoning block (Antigravity style) */}
+        {message.reasoning && (
+          <details className="thinking-accordion">
+            <summary className="thinking-summary">
+              <Brain size={14} className="thinking-icon" />
+              <span>Thought Process</span>
+              <ChevronDown size={13} className="thinking-chevron" />
+            </summary>
+            <div className="thinking-body">
+              <Markdown remarkPlugins={[remarkGfm]}>{message.reasoning}</Markdown>
+            </div>
+          </details>
+        )}
+
         {/* Text content */}
         <div className="message-content">
-          <Markdown>{message.content}</Markdown>
+          <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown>
         </div>
+
+        {isUser && (
+          <button
+            type="button"
+            className="message-copy-button"
+            onClick={copyPrompt}
+            aria-label={copied ? 'Prompt copied' : 'Copy prompt'}
+            title={copied ? 'Copied' : 'Copy prompt'}
+          >
+            {copied ? <Check size={13} /> : <Copy size={13} />}
+          </button>
+        )}
 
         {/* Plan card */}
         {message.plan && (
@@ -45,6 +100,7 @@ export default function MessageBubble({ message, index }: Props) {
                     {step.status === 'running' && <Loader2 size={15} className="spin" />}
                     {step.status === 'pending' && <Circle size={15} />}
                     {step.status === 'failed' && <span className="plan-step-failed">✕</span>}
+                    {step.status === 'blocked' && <XCircle size={15} />}
                   </span>
                   <span className="plan-step-text">{step.description}</span>
                 </div>
@@ -65,10 +121,11 @@ export default function MessageBubble({ message, index }: Props) {
 
         {/* Timestamp */}
         <div className="message-time">
-          {message.timestamp.toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit'
-          })}
+          {(() => {
+            if (!message.timestamp) return ''
+            const d = message.timestamp instanceof Date ? message.timestamp : new Date(message.timestamp)
+            return isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          })()}
         </div>
       </div>
 

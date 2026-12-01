@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ViewType, AgentStatus, ChatMessage, Task, ActionLogEntry } from './types'
+import type { ViewType, AgentStatus, ChatMessage, Task, ActionLogEntry, AuthUser, Conversation } from './types'
 
 interface AppState {
   // Navigation
@@ -22,6 +22,7 @@ interface AppState {
 
   // Tasks
   tasks: Task[]
+  setTasks: (tasks: Task[]) => void
   activeTaskId: string | null
   addTask: (task: Task) => void
   updateTask: (id: string, updates: Partial<Task>) => void
@@ -37,8 +38,39 @@ interface AppState {
   setApiKey: (key: string) => void
 
   // WebSocket
-  wsSendMessage: ((type: string, payload: any) => void) | null
-  setWsSendMessage: (fn: (type: string, payload: any) => void) => void
+  wsSendMessage: ((type: string, payload: any) => boolean) | null
+  setWsSendMessage: (fn: (type: string, payload: any) => boolean) => void
+
+  // Task execution lock
+  isTaskRunning: boolean
+  setTaskRunning: (running: boolean) => void
+  lastTaskStatus: Task['status'] | null
+  setLastTaskStatus: (status: Task['status'] | null) => void
+
+  // Live View
+  latestScreenshot: string | null
+  setLatestScreenshot: (screenshot: string | null) => void
+
+  // Thinking state (Antigravity-style live processing)
+  isThinking: boolean
+  thinkingStage: string
+  thinkingText: string
+  setThinking: (thinking: boolean, stage?: string, text?: string) => void
+
+  // Auth
+  user: AuthUser | null
+  isAuthenticated: boolean
+  setUser: (user: AuthUser | null) => void
+  logout: () => void
+
+  // Conversations
+  conversations: Conversation[]
+  activeConversationId: string | null
+  setConversations: (conversations: Conversation[]) => void
+  addConversation: (conversation: Conversation) => void
+  setActiveConversation: (id: string | null) => void
+  removeConversation: (id: string) => void
+  updateConversationTitle: (id: string, title: string) => void
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -80,6 +112,7 @@ export const useAppStore = create<AppState>((set) => ({
 
   // Tasks
   tasks: [],
+  setTasks: (tasks) => set({ tasks }),
   activeTaskId: null,
   addTask: (task) =>
     set((state) => ({ tasks: [task, ...state.tasks] })),
@@ -103,5 +136,53 @@ export const useAppStore = create<AppState>((set) => ({
 
   // WebSocket
   wsSendMessage: null,
-  setWsSendMessage: (fn) => set({ wsSendMessage: fn })
+  setWsSendMessage: (fn) => set({ wsSendMessage: fn }),
+
+  // Task execution lock
+  isTaskRunning: false,
+  setTaskRunning: (running) => set({ isTaskRunning: running }),
+  lastTaskStatus: null,
+  setLastTaskStatus: (status) => set({ lastTaskStatus: status }),
+
+  // Live View
+  latestScreenshot: null,
+  setLatestScreenshot: (screenshot) => set({ latestScreenshot: screenshot }),
+
+  // Thinking state
+  isThinking: false,
+  thinkingStage: '',
+  thinkingText: '',
+  setThinking: (thinking, stage = '', text = '') => set({
+    isThinking: thinking,
+    thinkingStage: stage,
+    thinkingText: text
+  }),
+
+  // Auth
+  user: null,
+  isAuthenticated: false,
+  setUser: (user) => set({ user, isAuthenticated: !!user }),
+  logout: () => set({
+    user: null,
+    isAuthenticated: false,
+    conversations: [],
+    activeConversationId: null,
+    messages: []
+  }),
+
+  // Conversations
+  conversations: [],
+  activeConversationId: null,
+  setConversations: (conversations) => set({ conversations }),
+  addConversation: (conversation) => set((state) => ({
+    conversations: [conversation, ...state.conversations]
+  })),
+  setActiveConversation: (id) => set({ activeConversationId: id }),
+  removeConversation: (id) => set((state) => ({
+    conversations: state.conversations.filter(c => c.id !== id),
+    ...(state.activeConversationId === id ? { activeConversationId: null, messages: [] } : {})
+  })),
+  updateConversationTitle: (id, title) => set((state) => ({
+    conversations: state.conversations.map(c => c.id === id ? { ...c, title } : c)
+  })),
 }))

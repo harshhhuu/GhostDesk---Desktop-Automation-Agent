@@ -11,12 +11,13 @@ export interface PlanStep {
   tool: string
   args: Record<string, unknown>
   description: string
-  status: 'pending' | 'running' | 'completed' | 'failed'
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'blocked'
 }
 
 export interface TaskPlan {
   task: string
   steps: PlanStep[]
+  reasoning?: string
 }
 
 export interface ChatMessage {
@@ -26,13 +27,14 @@ export interface ChatMessage {
   timestamp: Date
   plan?: TaskPlan
   screenshot?: string  // base64
+  reasoning?: string
 }
 
 export interface Task {
   id: string
   command: string
   plan?: TaskPlan
-  status: 'planning' | 'running' | 'completed' | 'failed' | 'cancelled'
+  status: 'planning' | 'running' | 'completed' | 'failed' | 'cancelled' | 'partial' | 'needs_confirmation'
   stepsTotal: number
   stepsCompleted: number
   result?: string
@@ -57,4 +59,21 @@ export interface MCPServer {
   enabled: boolean
   description?: string
   builtIn?: boolean
+}
+
+// Auth & Conversation types
+
+export interface AuthUser {
+  uid: string
+  email: string
+  displayName: string
+  photoURL: string
+}
+
+export interface Conversation {
+  id: string
+  user_id: string
+  title: string
+  created_at: string
+  updated_at: string
 }

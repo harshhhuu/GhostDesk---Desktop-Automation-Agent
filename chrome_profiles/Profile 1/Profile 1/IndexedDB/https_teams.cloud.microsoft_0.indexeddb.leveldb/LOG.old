@@ -1,0 +1,18 @@
+2026/09/07-23:01:08.476 459c Creating DB D:\NMIMS - MCA\Capstone Project\ghostdesk\chrome_profiles\Profile 1\Profile 1\IndexedDB\https_teams.cloud.microsoft_0.indexeddb.leveldb since it was missing.
+2026/09/07-23:01:08.487 459c Reusing MANIFEST D:\NMIMS - MCA\Capstone Project\ghostdesk\chrome_profiles\Profile 1\Profile 1\IndexedDB\https_teams.cloud.microsoft_0.indexeddb.leveldb/MANIFEST-000001
+2026/09/07-23:01:10.684 6b40 Manual compaction at level-0 from '\x00\x02\x00\x00\x00' @ 72057594037927935 : 1 .. '\x00\x03\x00\x00\x00' @ 0 : 0; will stop at (end)
+2026/09/07-23:01:10.687 2574 Level-0 table #5: started
+2026/09/07-23:01:10.691 2574 Level-0 table #5: 4662 bytes OK
+2026/09/07-23:01:10.695 2574 Delete type=0 #3
+2026/09/07-23:01:10.695 6a24 Manual compaction at level-0 from '\x00\x01\x00\x00\x00' @ 72057594037927935 : 1 .. '\x00\x02\x00\x00\x00' @ 0 : 0; will stop at (end)
+2026/09/07-23:01:10.696 6a24 Level-0 table #7: started
+2026/09/07-23:01:10.700 6a24 Level-0 table #7: 791 bytes OK
+2026/09/07-23:01:10.704 6a24 Delete type=0 #4
+2026/09/07-23:01:10.705 6a24 Manual compaction at level-0 from '\x00\x03\x00\x00\x00' @ 72057594037927935 : 1 .. '\x00\x04\x00\x00\x00' @ 0 : 0; will stop at (end)
+2026/09/07-23:01:10.706 6a24 Manual compaction at level-1 from '\x00\x03\x00\x00\x00' @ 72057594037927935 : 1 .. '\x00\x04\x00\x00\x00' @ 0 : 0; will stop at '\x00\x03\x00\x00\xc8\x04\x00E\x00v\x00t\x00s' @ 291 : 0
+2026/09/07-23:01:10.706 6a24 Compacting 1@1 + 1@2 files
+2026/09/07-23:01:10.713 6a24 Generated table #8@1: 6 keys, 264 bytes
+2026/09/07-23:01:10.713 6a24 Compacted 1@1 + 1@2 files => 264 bytes
+2026/09/07-23:01:10.720 6a24 compacted to: files[ 0 0 1 0 0 0 0 ]
+2026/09/07-23:01:10.721 6a24 Delete type=2 #7
+2026/09/07-23:01:10.721 6a24 Manual compaction at level-1 from '\x00\x03\x00\x00\xc8\x04\x00E\x00v\x00t\x00s' @ 291 : 0 .. '\x00\x04\x00\x00\x00' @ 0 : 0; will stop at (end)

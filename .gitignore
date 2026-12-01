@@ -9,3 +9,16 @@ backend/.venv/
 *.pyc
 ghostdesk.db
 screenshots/
+browser_profile/
+
+mail_merge.db
+mail_merge.db-*
+
+workflow_outputs/
+attachments/
+form_replay.db
+form_replay.db-*
+
+demo/workflows/rehearsal-output/
+
+conversation_attachment_context/
