@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { signInWithPopup } from 'firebase/auth'
-import { auth, googleProvider } from '../../firebase'
+import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth'
+import { auth } from '../../firebase'
 import { useAppStore } from '../../stores/appStore'
 import { Ghost } from 'lucide-react'
 import './Auth.css'
@@ -14,7 +14,9 @@ export default function AuthScreen() {
     setIsLoading(true)
     setError(null)
     try {
-      const result = await signInWithPopup(auth, googleProvider)
+      if (!window.electronAPI) throw new Error('Open the desktop app to sign in.')
+      const token = await window.electronAPI.googleLogin()
+      const result = await signInWithCredential(auth, GoogleAuthProvider.credential(token))
       const firebaseUser = result.user
 
       // Save to backend
@@ -89,14 +91,16 @@ export default function AuthScreen() {
               <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
               <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
             </svg>
-            {isLoading ? 'Signing in...' : 'Continue with Google'}
+            {isLoading ? 'Waiting for your browser?' : 'Continue with Google'}
           </button>
+
+          {isLoading && <button onClick={() => window.electronAPI?.cancelGoogleLogin()}>Cancel sign-in</button>}
 
           <div className="auth-divider">
             <span>or</span>
           </div>
 
-          <button className="auth-guest-btn" onClick={handleGuestMode}>
+          <button className="auth-guest-btn" disabled={isLoading} onClick={handleGuestMode}>
             Continue as Guest
           </button>
         </div>
@@ -104,7 +108,7 @@ export default function AuthScreen() {
         {error && <p className="auth-error">{error}</p>}
 
         <p className="auth-footer">
-          Your data stays local. We only use Google for identity.
+          Chat history is saved on this device. AI tasks send context to your configured model provider.
         </p>
       </div>
     </div>

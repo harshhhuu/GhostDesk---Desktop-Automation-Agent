@@ -14,9 +14,7 @@ export default function SettingsView() {
   const [confirmDelete, setConfirmDelete] = useState(true)
   const [noAutoPassword, setNoAutoPassword] = useState(true)
   const [askBeforeEmail, setAskBeforeEmail] = useState(true)
-  const [chromeProfile, setChromeProfile] = useState('')
-  const [chromeProfiles, setChromeProfiles] = useState<{folder: string, name: string, email: string, gaia_name: string}[]>([])
-  const [profilesLoading, setProfilesLoading] = useState(true)
+  const [browserMode, setBrowserMode] = useState('existing')
   const [saveError, setSaveError] = useState<string | null>(null)
 
   // Load from backend on mount
@@ -32,7 +30,7 @@ export default function SettingsView() {
         if (data.confirm_delete !== undefined) setConfirmDelete(data.confirm_delete === 'true')
         if (data.no_auto_password !== undefined) setNoAutoPassword(data.no_auto_password === 'true')
         if (data.ask_before_email !== undefined) setAskBeforeEmail(data.ask_before_email === 'true')
-        if (data.chrome_profile !== undefined) setChromeProfile(data.chrome_profile)
+        if (data.browser_session_mode) setBrowserMode(data.browser_session_mode)
       } catch {
         // Fallback to IPC
         if (window.electronAPI) {
@@ -45,20 +43,6 @@ export default function SettingsView() {
     }
     loadAllSettings()
 
-    // Fetch Chrome profiles
-    const loadProfiles = async () => {
-      try {
-        const res = await fetch('http://127.0.0.1:8765/api/chrome/profiles')
-        const data = await res.json()
-        setChromeProfiles(data.profiles || [])
-        if (data.selected) setChromeProfile(data.selected)
-      } catch (err) {
-        console.error('Failed to load Chrome profiles:', err)
-      } finally {
-        setProfilesLoading(false)
-      }
-    }
-    loadProfiles()
   }, [setApiKey])
 
   const handleSave = async () => {
@@ -69,7 +53,7 @@ export default function SettingsView() {
       confirm_delete: confirmDelete ? 'true' : 'false',
       no_auto_password: noAutoPassword ? 'true' : 'false',
       ask_before_email: askBeforeEmail ? 'true' : 'false',
-      chrome_profile: chromeProfile,
+      browser_session_mode: browserMode,
       fallback,
     }
     let savedSuccessfully = false
@@ -177,24 +161,15 @@ export default function SettingsView() {
           <h3 className="settings-section-title">🌐 Browser</h3>
           <div className="settings-card">
             <div className="settings-field">
-              <label className="settings-label">Chrome Profile</label>
-              <select
-                className="settings-select"
-                value={chromeProfile}
-                onChange={(e) => setChromeProfile(e.target.value)}
-                disabled={profilesLoading}
-              >
-                <option value="">GhostDesk Browser (Isolated — No logins)</option>
-                {chromeProfiles.map((p) => (
-                  <option key={p.folder} value={p.folder}>
-                    {p.name}{p.email ? ` (${p.email})` : ''}
-                  </option>
-                ))}
+              <label className="settings-label" htmlFor="browser-mode">Browser session</label>
+              <select id="browser-mode" className="settings-select" value={browserMode} onChange={e => setBrowserMode(e.target.value)}>
+                <option value="existing">Current Chrome session</option>
+                <option value="demo">Isolated GhostDesk browser</option>
               </select>
               <span className="settings-hint">
-                {chromeProfile
-                  ? '✅ Will use your real Chrome logins, cookies, and sessions'
-                  : 'Select a Chrome profile to use your existing logins for browser tasks'}
+                {browserMode === 'existing'
+                  ? 'Connect the Chrome session you want to use, then choose its tab in chat.'
+                  : 'Open a separate browser with its own saved logins.'}
               </span>
             </div>
           </div>

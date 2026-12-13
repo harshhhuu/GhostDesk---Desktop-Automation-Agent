@@ -178,6 +178,9 @@ class BrowserAutomation:
     async def launch(self, headless: Optional[bool] = None, target_url: Optional[str] = None) -> None:
         """Reuse a tab for the requested site, or open one without disturbing unrelated tabs."""
         async with self._launch_lock:
+            mode = get_setting('browser_session_mode', 'existing')
+            if self.session_mode not in ('disconnected', mode):
+                await self.close()
             if self.is_launched:
                 if target_url and not self._matches_target(self.page.url, target_url):
                     await self._choose_existing_page(target_url)
@@ -189,10 +192,9 @@ class BrowserAutomation:
                 await self._playwright.stop()
                 self._playwright = None
             self._playwright = await async_playwright().start()
-            mode = get_setting('browser_session_mode', 'existing')
             try:
                 if mode == 'demo':
-                    await self._launch_playwright_fallback('', False if headless is None else headless)
+                    await self._launch_playwright_fallback(False if headless is None else headless)
                     self.session_mode = 'demo'
                     if target_url:
                         await self._choose_existing_page(target_url)
@@ -210,7 +212,7 @@ class BrowserAutomation:
                                 raise ValueError('Port is not Chrome')
                         endpoint = f'http://127.0.0.1:{self.CDP_PORT}'
                     except Exception:
-                        raise RuntimeError('Open chrome://inspect/#remote-debugging in your signed-in Chrome, enable Remote debugging, then click Connect current Chrome in GhostDesk. Accept Chrome\'s Allow dialog. No browser was restarted.')
+                        raise RuntimeError('Open chrome://inspect/#remote-debugging in your signed-in Chrome, enable Remote debugging, then click Connect browser in GhostDesk. Accept Chrome\'s Allow dialog. No browser was restarted.')
                 self._browser = await self._playwright.chromium.connect_over_cdp(endpoint, timeout=60000)
                 await self._choose_existing_page(target_url)
                 self.session_mode = 'existing'
@@ -244,7 +246,7 @@ class BrowserAutomation:
         self._page, self._context = page, page.context
         await page.bring_to_front()
 
-    async def _launch_playwright_fallback(self, chrome_profile: str, headless: bool) -> None:
+    async def _launch_playwright_fallback(self, headless: bool) -> None:
         """Last-resort fallback: use Playwright's managed browser if CDP fails entirely."""
         # APP_DATA_DIR is imported at top
         import os

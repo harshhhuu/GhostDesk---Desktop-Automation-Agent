@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 // Expose protected APIs to the renderer process
 contextBridge.exposeInMainWorld('electronAPI', {
+  googleLogin: (): Promise<string> => ipcRenderer.invoke('auth:google'),
+  cancelGoogleLogin: () => ipcRenderer.invoke('auth:cancel'),
   // Window controls
   minimize: () => ipcRenderer.invoke('window:minimize'),
   maximize: () => ipcRenderer.invoke('window:maximize'),
@@ -24,7 +26,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // Settings operations
-  saveSettings: (settings: { apiKey: string; model?: string; confirm_delete?: string; no_auto_password?: string; ask_before_email?: string; chrome_profile?: string; fallback?: string }) => ipcRenderer.invoke('settings:save', settings),
+  saveSettings: (settings: { apiKey: string; model?: string; confirm_delete?: string; no_auto_password?: string; ask_before_email?: string; browser_session_mode?: string; fallback?: string }) => ipcRenderer.invoke('settings:save', settings),
   loadSettings: () => ipcRenderer.invoke('settings:load'),
 
   // Focus input bar (triggered by global hotkey Ctrl+Shift+G)

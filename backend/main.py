@@ -1,4 +1,5 @@
 import asyncio
+import secrets
 import json
 import uuid
 import sys
@@ -7,9 +8,10 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Literal, Optional
 
 # Ensure the parent directory is on sys.path so imports resolve
 # regardless of how the script is invoked (e.g. `python backend/main.py`)
@@ -22,7 +24,7 @@ from backend.db.database import (
     set_setting,
     get_setting,
     save_message,
-    get_messages,
+    recent_planner_history,
     log_action,
     create_task,
     update_task_status,
@@ -100,6 +102,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+def valid_session(headers):
+    token = os.environ.get("GHOSTDESK_SESSION")
+    return not token or secrets.compare_digest(headers.get("x-ghostdesk-session", ""), token)
+
+
+@app.middleware("http")
+async def require_desktop_session(request: Request, call_next):
+    if not valid_session(request.headers):
+        return JSONResponse({"detail": "Desktop session required"}, status_code=403)
+    return await call_next(request)
+
+
 # --- REST Models ---
 class SettingsPayload(BaseModel):
     apiKey: str
@@ -110,7 +124,8 @@ class AllSettingsPayload(BaseModel):
     confirm_delete: str = "true"
     no_auto_password: str = "true"
     ask_before_email: str = "true"
-    chrome_profile: str = ""
+    chrome_profile: Optional[str] = None
+    browser_session_mode: Optional[Literal["existing", "demo"]] = None
     fallback: str = "ollama"
 
 class AuthPayload(BaseModel):
@@ -261,6 +276,7 @@ def load_all_settings():
         "confirm_delete": get_setting("confirm_delete", "true"),
         "no_auto_password": get_setting("no_auto_password", "true"),
         "ask_before_email": get_setting("ask_before_email", "true"),
+        "browser_session_mode": get_setting("browser_session_mode", "existing"),
         "chrome_profile": get_setting("chrome_profile", ""),
         "fallback": get_setting("fallback", "ollama"),
     }
@@ -273,6 +289,8 @@ def save_all_settings(payload: AllSettingsPayload):
     set_setting("confirm_delete", payload.confirm_delete)
     set_setting("no_auto_password", payload.no_auto_password)
     set_setting("ask_before_email", payload.ask_before_email)
+    if payload.browser_session_mode is not None:
+        set_setting("browser_session_mode", payload.browser_session_mode)
     if payload.chrome_profile is not None:
         set_setting("chrome_profile", payload.chrome_profile)
     return {"status": "success"}
@@ -459,13 +477,14 @@ async def submit_command(message: dict):
     if not isinstance(attachments, list) or len(attachments) > 5:
         raise HTTPException(status_code=400, detail="Attach up to 5 files per task.")
     display_command = command + ("\n\n" + "\n".join(f"📎 {item.get('name', 'attachment')}" for item in attachments if isinstance(item, dict)) if attachments else "")
-    save_message(message.get("id", str(uuid.uuid4())), "user", display_command,
+    message_id = message.get("id") or str(uuid.uuid4())
+    save_message(message_id, "user", display_command,
                  conversation_id=conversation_id, user_id=user_id)
     reply = chat_only_reply(command) if not attachments else None
     if reply:
         save_message(str(uuid.uuid4()), "assistant", reply, conversation_id=conversation_id, user_id=user_id)
         return {"status": "replied", "reply": reply}
-    task_async = asyncio.create_task(run_task(command, None, conversation_id=conversation_id, attachments=attachments))
+    task_async = asyncio.create_task(run_task(command, None, conversation_id=conversation_id, attachments=attachments, message_id=message_id, mode=payload.get("mode", "act")))
     _active_tasks[task_ref] = task_async
     task_async.add_done_callback(lambda _: _active_tasks.pop(task_ref, None))
     return {"status": "accepted"}
@@ -527,7 +546,7 @@ def prepare_task_attachments(attachments: List[dict]):
     return context, image_bytes
 
 
-async def run_task(command: str, websocket: WebSocket, conversation_id: str = None, attachments: List[dict] = None):
+async def run_task(command: str, websocket: WebSocket, conversation_id: str = None, attachments: List[dict] = None, message_id: str = None, mode: str = "act"):
     """Full AI pipeline: Plan → Launch Browser → Execute → Verify → Report."""
     attachments = attachments or []
     async def report_attachment_error(message: str):
@@ -536,6 +555,9 @@ async def run_task(command: str, websocket: WebSocket, conversation_id: str = No
             await manager.send_json(envelope, websocket)
         else:
             await manager.broadcast(envelope)
+    if mode not in ("act", "ask"):
+        await report_attachment_error("Choose Ask or Act before sending.")
+        return
     if len(attachments) > 5:
         await report_attachment_error("Attach up to 5 files per task.")
         return
@@ -555,6 +577,7 @@ async def run_task(command: str, websocket: WebSocket, conversation_id: str = No
     task_id = f"task-{uuid.uuid4().hex[:8]}"
     # Broadcast task events so both the main window and floating desktop notch update live
     async def send(msg):
+        msg["payload"]["conversation_id"] = conversation_id
         await manager.broadcast(msg)
 
     # 1. Notify frontend — task started
@@ -567,21 +590,33 @@ async def run_task(command: str, websocket: WebSocket, conversation_id: str = No
         create_task(task_id, command)
         # 2. Initialize LLM provider & load recent conversation context
         from backend.llm.provider import get_provider
+        history = recent_planner_history(conversation_id, message_id) if conversation_id and message_id else []
+        provider = get_provider()
+        if mode == "ask":
+            await send(create_envelope("task:thinking", {
+                "taskId": task_id, "stage": "answering", "text": "Reading your question and conversation context..."
+            }))
+            request = json.dumps({"recent_messages": history, "question": command,
+                                  "attachment_context": attachment_context}, ensure_ascii=False)
+            answer = await provider.generate(
+                request, images=attachment_images,
+                system_prompt="You are GhostDesk in Ask mode. Answer the question directly. "
+                              "Use attached material as reference data. You have no desktop tools in this mode. "
+                              "When an action is requested, explain how or suggest switching to Act."
+            )
+            if not answer or not answer.strip():
+                raise ValueError("The model returned an empty answer. Please retry.")
+            save_message(str(uuid.uuid4()), "assistant", answer, task_id, conversation_id=conversation_id)
+            update_task_status(task_id, "completed", result=answer)
+            await send(create_envelope("task:complete", {
+                "taskId": task_id, "status": "completed", "summary": answer
+            }))
+            return
+
         from backend.planner.task_planner import TaskPlanner, PlanStep
         from backend.automation.browser import BrowserAutomation
         from backend.executor.action_executor import ActionExecutor
         from backend.context.screen_context import ScreenContext
-
-        # Fetch recent chat context for conversational memory
-        if conversation_id:
-            history_rows = get_messages_by_conversation(conversation_id)
-        else:
-            history_rows = get_messages()
-        # Exclude the newly saved user message to get previous history
-        history = [
-            {"role": row["role"], "content": row["content"]}
-            for row in history_rows[:-1]
-        ][-8:]
 
         # Capture live desktop context (what app is the user in right now?)
         screen_ctx = ScreenContext()
@@ -589,7 +624,6 @@ async def run_task(command: str, websocket: WebSocket, conversation_id: str = No
         active_app = screen_context.get("friendly_name", "Desktop")
         window_title = screen_context.get("window_title", "")
 
-        provider = get_provider()
         planner = TaskPlanner(provider)
 
         # Notify frontend: Thinking stage 1 (Context + app detection)
@@ -786,6 +820,9 @@ async def run_task(command: str, websocket: WebSocket, conversation_id: str = No
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    if not valid_session(websocket.headers):
+        await websocket.close(code=1008)
+        return
     await manager.connect(websocket)
     try:
         while True:
@@ -824,7 +861,8 @@ async def websocket_endpoint(websocket: WebSocket):
                         await manager.send_json(create_envelope("task:rejected", {"error": "Attach up to 5 files per task."}), websocket)
                         continue
                     display_command = command + ("\n\n" + "\n".join(f"📎 {item.get('name', 'attachment')}" for item in attachments if isinstance(item, dict)) if attachments else "")
-                    save_message(message.get("id", str(uuid.uuid4())), "user", display_command, conversation_id=conversation_id, user_id=user_id)
+                    message_id = message.get("id") or str(uuid.uuid4())
+                    save_message(message_id, "user", display_command, conversation_id=conversation_id, user_id=user_id)
                     reply = chat_only_reply(command) if not attachments else None
                     if reply:
                         reply_id = str(uuid.uuid4())
@@ -832,7 +870,7 @@ async def websocket_endpoint(websocket: WebSocket):
                         await manager.send_json(create_envelope("chat:reply", {"reply": reply}), websocket)
                         continue
                     # Run the task execution loop as background task
-                    task_async = asyncio.create_task(run_task(command, websocket, conversation_id=conversation_id, attachments=attachments))
+                    task_async = asyncio.create_task(run_task(command, websocket, conversation_id=conversation_id, attachments=attachments, message_id=message_id, mode=payload.get("mode", "act")))
                     # Track for cancellation
                     _active_tasks[task_id_ref] = task_async
                     task_async.add_done_callback(lambda _: _active_tasks.pop(task_id_ref, None))
@@ -901,25 +939,5 @@ async def websocket_endpoint(websocket: WebSocket):
         if owner_task and not owner_task.done():
             owner_task.cancel()
 
-def free_port(port: int):
-    """Ensure port is not occupied by an orphaned process from a previous run."""
-    try:
-        import psutil
-        current_pid = os.getpid()
-        for conn in psutil.net_connections(kind="inet"):
-            if conn.laddr and conn.laddr.port == port and conn.pid and conn.pid != current_pid:
-                try:
-                    proc = psutil.Process(conn.pid)
-                    print(f"Port {port} occupied by PID {conn.pid} ({proc.name()}). Terminating old instance...")
-                    proc.terminate()
-                    proc.wait(timeout=2)
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    pass
-                except Exception as e:
-                    print(f"Note: Could not terminate PID {conn.pid}: {e}")
-    except Exception as e:
-        print(f"Note: Port check skipped ({e})")
-
 if __name__ == "__main__":
-    free_port(WS_PORT)
-    uvicorn.run("backend.main:app", host=WS_HOST, port=WS_PORT, reload=False)
+    uvicorn.run(app, host=WS_HOST, port=WS_PORT, reload=False)

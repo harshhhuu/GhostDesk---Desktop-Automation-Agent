@@ -1,6 +1,8 @@
-import { app, BrowserWindow, ipcMain, globalShortcut, screen } from 'electron'
+import { app, BrowserWindow, ipcMain, globalShortcut, screen, session } from 'electron'
+import { randomBytes } from 'crypto'
 import { join } from 'path'
 import { existsSync } from 'fs'
+import { startGoogleLogin, cancelGoogleLogin } from './google-login'
 import { PythonBridge } from './python-bridge'
 
 let mainWindow: BrowserWindow | null = null
@@ -121,9 +123,20 @@ function createNotchWindow(): void {
   })
 }
 
+const sessionToken = randomBytes(32).toString('hex')
+const backendHeaders = { 'x-ghostdesk-session': sessionToken }
 const pythonBridge = new PythonBridge()
 
 // IPC Handlers
+ipcMain.handle('auth:google', (event) => {
+  if (!mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Sign-in unavailable.')
+  return startGoogleLogin()
+})
+ipcMain.handle('auth:cancel', (event) => {
+  if (mainWindow && event.senderFrame === mainWindow.webContents.mainFrame) cancelGoogleLogin()
+})
+app.on('before-quit', cancelGoogleLogin)
+
 ipcMain.handle('window:minimize', () => mainWindow?.minimize())
 ipcMain.handle('window:maximize', () => {
   if (mainWindow?.isMaximized()) {
@@ -142,7 +155,7 @@ ipcMain.handle('app:quit', () => {
 ipcMain.handle('backend:send', async (_, message: unknown) => {
   try {
     const res = await fetch('http://127.0.0.1:8765/api/command', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message)
+      method: 'POST', headers: { ...backendHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(message)
     })
     const body = await res.json()
     if (!res.ok) throw new Error(body.detail || `Backend returned HTTP ${res.status}`)
@@ -199,11 +212,11 @@ ipcMain.handle('notch:resize', (_, { width, height }: { width: number; height: n
 })
 
 // API Settings persistence IPC handlers
-ipcMain.handle('settings:save', async (_, settings: { apiKey: string; model?: string; confirm_delete?: string; no_auto_password?: string; ask_before_email?: string; chrome_profile?: string; fallback?: string }) => {
+ipcMain.handle('settings:save', async (_, settings: { apiKey: string; model?: string; confirm_delete?: string; no_auto_password?: string; ask_before_email?: string; browser_session_mode?: string; fallback?: string }) => {
   try {
     const res = await fetch('http://127.0.0.1:8765/api/settings/all', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...backendHeaders, 'Content-Type': 'application/json' },
       body: JSON.stringify(settings)
     })
     const body = await res.json()
@@ -217,7 +230,7 @@ ipcMain.handle('settings:save', async (_, settings: { apiKey: string; model?: st
 
 ipcMain.handle('settings:load', async () => {
   try {
-    const res = await fetch('http://127.0.0.1:8765/api/settings')
+    const res = await fetch('http://127.0.0.1:8765/api/settings', { headers: backendHeaders })
     if (!res.ok) throw new Error(`Backend returned HTTP ${res.status}`)
     return await res.json()
   } catch (err) {
@@ -228,7 +241,34 @@ ipcMain.handle('settings:load', async () => {
 
 app.whenReady().then(() => {
   // Start Python subprocess
-  pythonBridge.start()
+  if (!app.requestSingleInstanceLock()) {
+    app.quit()
+    return
+  }
+  app.on('second-instance', () => {
+    mainWindow?.restore()
+    mainWindow?.show()
+    mainWindow?.focus()
+  })
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: ['http://127.0.0.1:8765/*', 'ws://127.0.0.1:8765/*'] },
+    (details, callback) => {
+      if (details.webContentsId === mainWindow?.webContents.id || details.webContentsId === notchWindow?.webContents.id) {
+        Object.assign(details.requestHeaders, backendHeaders)
+      }
+      callback({ requestHeaders: details.requestHeaders })
+    }
+  )
+  app.on('web-contents-created', (_, contents) => {
+    contents.on('will-navigate', event => {
+      if (contents === mainWindow?.webContents || contents === notchWindow?.webContents) event.preventDefault()
+    })
+    contents.setWindowOpenHandler(({ url }) => ({
+      action: url === 'about:blank' || url.startsWith('https://ghostdesk-f1d97.firebaseapp.com/__/auth/') ? 'allow' : 'deny',
+      overrideBrowserWindowOptions: { webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } }
+    }))
+  })
+  pythonBridge.start(sessionToken)
   
   createWindow()
   createNotchWindow()
@@ -262,3 +302,5 @@ app.on('window-all-closed', () => {
     app.quit()
   }
 })
+
+app.on('will-quit', () => pythonBridge.stop())

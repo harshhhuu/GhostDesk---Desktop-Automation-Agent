@@ -87,7 +87,9 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
                 browser = await playwright.chromium.launch(headless=True)
                 page = await browser.new_page()
                 class Browser:
-                    async def launch(self): pass
+                    async def launch(self, target_url=None):
+                        if target_url:
+                            await page.goto(target_url)
                     async def get_current_url(self): return page.url
                     async def screenshot(self): return ''
                 wrapper = Browser()

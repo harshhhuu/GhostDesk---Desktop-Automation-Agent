@@ -15,7 +15,7 @@ export default function MessageBubble({ message, index }: Props) {
   const isSystem = message.role === 'system'
   const [copied, setCopied] = useState(false)
 
-  const copyPrompt = async () => {
+  const copyMessage = async () => {
     let didCopy = false
     try {
       if (!navigator.clipboard?.writeText) throw new Error('Clipboard API unavailable')
@@ -37,7 +37,7 @@ export default function MessageBubble({ message, index }: Props) {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1400)
     } else {
-      console.error('Could not copy prompt to clipboard.')
+      console.error('Could not copy message to clipboard.')
     }
   }
 
@@ -73,13 +73,13 @@ export default function MessageBubble({ message, index }: Props) {
           <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown>
         </div>
 
-        {isUser && (
+        {!isSystem && (
           <button
             type="button"
             className="message-copy-button"
-            onClick={copyPrompt}
-            aria-label={copied ? 'Prompt copied' : 'Copy prompt'}
-            title={copied ? 'Copied' : 'Copy prompt'}
+            onClick={copyMessage}
+            aria-label={copied ? 'Copied' : isUser ? 'Copy prompt' : 'Copy answer'}
+            title={copied ? 'Copied' : isUser ? 'Copy prompt' : 'Copy answer'}
           >
             {copied ? <Check size={13} /> : <Copy size={13} />}
           </button>

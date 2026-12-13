@@ -137,7 +137,7 @@ python -m pip install -r backend/requirements.txt
 npm run dev
 ```
 
-The Electron process spawns the Python backend using `python` from `PATH`, so keep `backend/.venv` activated when running `npm run dev`. On first launch, open **Settings** in the sidebar to configure your **Gemini API key** and optionally select a local **Chrome Profile**. Never commit API keys or `.db` files.
+The Electron process spawns the Python backend using `python` from `PATH`, so keep `backend/.venv` activated when running `npm run dev`. On first launch, open **Settings** in the sidebar to configure your **Gemini API key** and choose a **Browser session**. Select **Current Chrome session** to attach and choose a tab in chat, or **Isolated GhostDesk browser** to keep separate logins. Never commit API keys or `.db` files.
 
 ---
 
@@ -243,6 +243,14 @@ Every pull request targeting `main` or `test` runs `.github/workflows/ci.yml` on
 - **Honest Verification:** Reports partial or inconclusive outcomes transparently rather than marking unverified steps as complete.
 
 ---
+
+## Windows review build
+
+Run `npm ci` and `npm run package` on Windows x64 with Node.js and Python 3.12. The packaging script freezes the backend in an isolated environment and writes `website/downloads/GhostDesk-Windows-x64.zip`. Extract the whole archive and launch `GhostDesk.exe`. The portable package includes Electron and Python. Browser automation uses an installed copy of Chrome.
+
+Open `website/index.html` for the local download page. In the app, choose **Ask** for questions about attachments and recent conversation history, or **Act** for desktop workflows. **Ctrl+K** searches conversation titles. Configure a model provider in Settings or use the local Ollama fallback.
+
+After local review and the public GitHub release, create the GhostDesk SaaS walkthrough in Higgsfield.
 
 ## Contributing & License
 
