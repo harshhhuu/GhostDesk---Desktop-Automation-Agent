@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   MessageSquare,
   Eye,
@@ -50,16 +50,34 @@ export default function Sidebar() {
   const clearMessages = useAppStore((s) => s.clearMessages)
   const addMessage = useAppStore((s) => s.addMessage)
 
+  const [query, setQuery] = useState('')
+  const [chatError, setChatError] = useState('')
+  const searchRef = useRef<HTMLInputElement>(null)
+  const visibleChats = conversations.filter(chat => chat.title.toLowerCase().includes(query.trim().toLowerCase()))
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        searchRef.current?.focus()
+        searchRef.current?.select()
+      }
+    }
+    window.addEventListener('keydown', focusSearch)
+    return () => window.removeEventListener('keydown', focusSearch)
+  }, [])
+
   const lastActions = actionLog.slice(-3)
 
-  // Load conversations on mount or when user changes
+  const backendOnline = agentStatus !== 'offline'
+  // Reload saved chats when the backend finishes starting.
   useEffect(() => {
-    if (!user) return
+    if (!user || !backendOnline) return
+    let cancelled = false
     const loadConversations = async () => {
       try {
         const res = await fetch(`http://127.0.0.1:8765/api/conversations/${user.uid}`)
         const data = await res.json()
-        if (data.conversations) {
+        if (!cancelled && data.conversations) {
           setConversations(data.conversations)
         }
       } catch (err) {
@@ -67,57 +85,42 @@ export default function Sidebar() {
       }
     }
     loadConversations()
-  }, [user, setConversations])
+    return () => { cancelled = true }
+  }, [user, backendOnline, setConversations])
 
   const handleNewChat = async () => {
     const convId = `conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
     const userId = user?.uid || 'guest'
-    try {
-      const res = await fetch('http://127.0.0.1:8765/api/conversations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: convId, user_id: userId, title: 'New Chat' }),
-      })
-      const data = await res.json()
-      if (data.conversation) {
-        addConversation(data.conversation)
-      } else {
-        // Fallback local conversation
-        addConversation({
-          id: convId,
-          user_id: userId,
-          title: 'New Chat',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString()
-        })
-      }
-    } catch {
-      addConversation({
-        id: convId,
-        user_id: userId,
-        title: 'New Chat',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      })
-    }
-
+    const now = new Date().toISOString()
+    const conversation = { id: convId, user_id: userId, title: 'New Chat', created_at: now, updated_at: now }
+    addConversation(conversation)
     setActiveConversation(convId)
     clearMessages()
-    addMessage({
-      id: 'welcome',
-      role: 'assistant',
-      content: "Hi! I'm **GhostDesk** 👻\n\nTell me what to do and I'll handle it on the ghost desktop — invisible to you, visible to me.\n\nTry something like:\n- *\"Find the cheapest laptop on Amazon under ₹50,000\"*\n- *\"Organize my Downloads folder by file type\"*\n- *\"Search for flights from Mumbai to Delhi on MakeMyTrip\"*",
-      timestamp: new Date()
-    })
+    setChatError('')
+    setQuery('')
     setActiveView('chat')
+    try {
+      const response = await fetch('http://127.0.0.1:8765/api/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(conversation),
+      })
+      if (!response.ok) throw new Error('Could not save chat')
+    } catch {
+      if (useAppStore.getState().activeConversationId === convId) setChatError('Chat will be saved when your first message reaches GhostDesk.')
+    }
   }
 
   const handleSelectConversation = async (convId: string) => {
+    setChatError('')
+    clearMessages()
     setActiveConversation(convId)
     setActiveView('chat')
     try {
       const res = await fetch(`http://127.0.0.1:8765/api/conversations/${convId}/messages`)
       const data = await res.json()
+      if (useAppStore.getState().activeConversationId !== convId) return
+      if (!res.ok) throw new Error('Chat could not be loaded.')
       if (data.messages && data.messages.length > 0) {
         clearMessages()
         data.messages.forEach((msg: any) => {
@@ -138,6 +141,7 @@ export default function Sidebar() {
         })
       }
     } catch (err) {
+      if (useAppStore.getState().activeConversationId === convId) setChatError('Could not load this chat. Select it to retry.')
       console.error('Failed to load messages for conversation:', err)
     }
   }
@@ -145,11 +149,13 @@ export default function Sidebar() {
   const handleDeleteConversation = async (e: React.MouseEvent, convId: string) => {
     e.stopPropagation()
     try {
-      await fetch(`http://127.0.0.1:8765/api/conversations/${convId}`, { method: 'DELETE' })
+      const res = await fetch(`http://127.0.0.1:8765/api/conversations/${convId}`, { method: 'DELETE' })
+      if (!res.ok) throw new Error('Delete failed')
+      removeConversation(convId)
+      setChatError('')
     } catch (err) {
-      console.error('Failed to delete conversation:', err)
+      setChatError('Could not delete this chat. Try again.')
     }
-    removeConversation(convId)
   }
 
   const handleLogout = () => {
@@ -220,17 +226,21 @@ export default function Sidebar() {
         </button>
       </div>
 
+      <input className="sidebar-search" ref={searchRef} type="search" value={query}
+        onChange={event => setQuery(event.target.value)} aria-label="Search chat titles"
+        placeholder="Find a chat   Ctrl K" />
+      {chatError && <span role="alert" className="sidebar-empty-chats">{chatError}</span>}
       <div className="sidebar-conversations">
-        {conversations.length > 0 ? (
-          conversations.map((conv) => (
-            <button
+        {visibleChats.length > 0 ? (
+          visibleChats.map((conv) => (
+            <div
               key={conv.id}
               className={`sidebar-conv-item ${activeConversationId === conv.id ? 'active' : ''}`}
-              onClick={() => handleSelectConversation(conv.id)}
-              title={conv.title}
             >
+              <button className="sidebar-select-chat" onClick={() => handleSelectConversation(conv.id)} title={conv.title}>
               <MessageSquare size={13} className="sidebar-conv-icon" />
               <span className="sidebar-conv-title">{conv.title}</span>
+              </button>
               <button
                 className="sidebar-conv-delete"
                 onClick={(e) => handleDeleteConversation(e, conv.id)}
@@ -238,11 +248,11 @@ export default function Sidebar() {
               >
                 <Trash2 size={11} />
               </button>
-            </button>
+            </div>
           ))
         ) : (
           <div className="sidebar-empty-chats">
-            <span>No chat history yet</span>
+            <span>{query ? 'No matching chats' : 'No chat history yet'}</span>
           </div>
         )}
       </div>

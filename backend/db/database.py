@@ -31,6 +31,7 @@ def init_db():
         except sqlite3.OperationalError:
             conn.execute("ALTER TABLE messages ADD COLUMN conversation_id TEXT")
             print("Migration: Added conversation_id column to messages table.")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id)")
         conn.commit()
     print("Database initialized successfully.")
 
@@ -95,11 +96,13 @@ def create_conversation(conv_id: str, user_id: str, title: str = "New Chat") -> 
                 (user_id, f"{user_id}@ghostdesk.local" if "@" not in user_id else user_id, user_id, now, now)
             )
         cur.execute(
-            "INSERT OR REPLACE INTO conversations (id, user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            "INSERT OR IGNORE INTO conversations (id, user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
             (conv_id, user_id, title, now, now)
         )
-        conn.commit()
-    return {"id": conv_id, "user_id": user_id, "title": title, "created_at": now, "updated_at": now}
+        row = cur.execute("SELECT * FROM conversations WHERE id = ? AND user_id = ?", (conv_id, user_id)).fetchone()
+        if row is None:
+            raise ValueError("Conversation ID belongs to another user.")
+        return dict(row)
 
 def get_conversations(user_id: str) -> List[Dict[str, Any]]:
     """Gets all conversations for a user, ordered by most recent."""
@@ -150,6 +153,19 @@ def get_messages_by_conversation(conv_id: str) -> List[Dict[str, Any]]:
             (conv_id,)
         )
         return [dict(row) for row in cur.fetchall()]
+
+def recent_planner_history(conv_id: str, message_id: str) -> List[Dict[str, str]]:
+    """Read compact context preceding this request, scoped to its conversation."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """SELECT role, substr(content, 1, 301) AS content FROM messages
+               WHERE conversation_id = ? AND rowid < (
+                   SELECT rowid FROM messages WHERE id = ? AND conversation_id = ?
+               ) ORDER BY rowid DESC LIMIT 8""",
+            (conv_id, message_id, conv_id),
+        ).fetchall()
+    return [dict(row) for row in reversed(rows)]
+
 
 # --- Message Helpers ---
 

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f5f3ec"><meta name="description" content="Download GhostDesk, a Windows assistant for reviewed spreadsheet, document and browser workflows.">
+<title>GhostDesk for Windows</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="assets/prompt.css">
+<link rel="icon" type="image/svg+xml" href="brand/ghostdesk.svg"></head><body>
+<dialog id="site-entry" aria-label="GhostDesk introduction">
+  <div class="entry-content">
+    <div id="entry-glass" aria-hidden="true"></div>
+  </div>
+</dialog>
+<header><a class="brand" href="#home"><img class="mark" src="brand/ghostdesk.svg" alt="" width="30" height="30">GhostDesk</a><nav aria-label="Primary"><a href="#uses">Use cases</a><a href="#studio">Demo</a><a href="#screenshots">Screenshots</a><a href="#setup">Setup</a></nav></header>
+<main id="home">
+<section class="hero orbit-hero" aria-labelledby="orbit-title">
+  <div id="marquee-art"></div>
+  <div class="hero-copy">
+    <h1 id="orbit-title">GhostDesk<br><span class="hero-platform">for Windows</span></h1>
+    <p class="intro">Give GhostDesk a folder of invoices and it builds a workbook. Give it a workshop roster and it prepares the certificates. You review the results on your desktop.</p>
+    <div class="orbit-actions">
+      <a class="download" href="downloads/GhostDesk-Windows-x64.zip?build=59a0cd843636" download>Download for Windows <span aria-hidden="true">&#8595;</span></a>
+      <a class="orbit-demo" href="#studio">Explore the demo <span aria-hidden="true">&#8599;</span></a>
+    </div>
+    <p class="meta">Windows x64 &nbsp;&middot;&nbsp; Portable ZIP (224 MB) &nbsp;&middot;&nbsp; v0.1.0</p>
+  </div>
+  <div class="orbit-exhibit">
+    <div class="orbit-scene" role="img" aria-label="GhostDesk's Windows workspace surrounded by orbiting cards showing Ask mode, task history, tools and settings.">
+      <div class="orbit-space" aria-hidden="true">
+        <img class="orbit-workspace" src="workspace.png" alt="">
+        <div class="orbit-track">
+          <div class="orbit-tile" style="--angle:0deg"><img src="screenshots/ask.png" alt=""><span>Ask a question</span></div>
+          <div class="orbit-tile" style="--angle:60deg"><img src="screenshots/history.png" alt=""><span>Task history</span></div>
+          <div class="orbit-tile" style="--angle:120deg"><img src="screenshots/tools.png" alt=""><span>Tool library</span></div>
+          <div class="orbit-tile" style="--angle:180deg"><img src="screenshots/settings.png" alt=""><span>Settings</span></div>
+          <div class="orbit-tile" style="--angle:240deg"><img src="workspace.png" alt=""><span>Workspace</span></div>
+          <div class="orbit-tile" style="--angle:300deg"><img src="studio.jpg" alt=""><span>Desktop workflows</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<section id="uses" class="use-cases" aria-labelledby="uses-title">
+  <h2 id="uses-title">Everyday workflows</h2>
+  <div class="workflow-index">
+    <article class="invoice-feature">
+      <div class="invoice-sheet">
+        <div class="invoice-mast"><strong>Demo Review</strong><span>Invoice<br>DEMO-003</span></div>
+        <dl><div><dt>Subtotal</dt><dd>&#8377;200.00</dd></div>
+          <div><dt>Tax</dt><dd>&#8377;36.00</dd></div>
+          <div><dt>Printed total</dt><dd><mark>&#8377;999.00</mark></dd></div></dl>
+      </div>
+      <div class="invoice-story">
+        <span class="workflow-audience">Finance teams</span>
+        <h3>One invoice doesn&rsquo;t add up.</h3>
+        <p>The subtotal and tax come to &#8377;236. This sample invoice says &#8377;999. Bring the figures into a workbook and check the difference.</p>
+        <a href="guides/invoices.html">Read the invoice guide &rarr;</a>
+      </div>
+    </article>
+    <div class="workflow-list">
+      <a href="guides/certificates.html">
+        <span class="workflow-audience">Teachers and trainers</span>
+        <span class="workflow-name">Turn a class roster into certificates</span><span class="workflow-arrow" aria-hidden="true">&rarr;</span>
+      </a>
+      <a href="guides/forms.html">
+        <span class="workflow-audience">Operations teams</span>
+        <span class="workflow-name">Fill a form from spreadsheet rows</span><span class="workflow-arrow" aria-hidden="true">&rarr;</span>
+      </a>
+      <a href="guides/reading.html">
+        <span class="workflow-audience">Students and researchers</span>
+        <span class="workflow-name">Ask a follow-up about a paper</span><span class="workflow-arrow" aria-hidden="true">&rarr;</span>
+      </a>
+      <a href="guides/mail.html">
+        <span class="workflow-audience">Event organizers</span>
+        <span class="workflow-name">Draft an invitation for each guest</span><span class="workflow-arrow" aria-hidden="true">&rarr;</span>
+      </a>
+      <a href="guides/handoff.html">
+        <span class="workflow-audience">Project leads</span>
+        <span class="workflow-name">Find the open decisions in a brief</span><span class="workflow-arrow" aria-hidden="true">&rarr;</span>
+      </a>
+    </div>
+  </div>
+</section>
+<section class="studio" id="studio"><h2>Try a sample workflow</h2>
+<div class="workbench"><div class="choices"><h3>Choose a workflow</h3>
+<button data-flow="invoices" aria-pressed="true">Invoice extraction</button>
+<button data-flow="certificates" aria-pressed="false">Certificate batch</button>
+<button data-flow="forms" aria-pressed="false">Form replay</button>
+<button data-flow="reading" aria-pressed="false">Research reading</button>
+<button data-flow="mail" aria-pressed="false">Event invitations</button>
+<button data-flow="handoff" aria-pressed="false">Project handoff</button>
+</div><div class="console"><h3 id="prompt"></h3><div id="prompt-animation"></div><p id="detail"></p><blockquote id="sample" hidden></blockquote><div class="foot"><span id="stage" aria-live="polite"></span><button id="next"></button></div></div></div>
+</section>
+<section id="screenshots" class="screen-tour" aria-labelledby="screen-title">
+  <h2 id="screen-title">The workspace</h2>
+  <p class="screen-guide">Open any image for a full-size view.</p>
+  <div class="screen-grid">
+  <figure>
+    <a href="screenshots/ask.png" aria-label="Open full-size screenshot: Ask about a file">
+      <img loading="lazy" width="1280" height="800" src="screenshots/ask.png" alt="An Ask conversation about workshop notes, with a reply identifying the slide owner and pending venue confirmation.">
+    </a>
+    <figcaption><h3>Ask about a file</h3><p>A workshop note names the slide owner and leaves the venue open. Ask brings both details into one reply.</p></figcaption>
+  </figure>
+  <figure>
+    <a href="screenshots/history.png" aria-label="Open full-size screenshot: Revisit a result">
+      <img loading="lazy" width="1280" height="800" src="screenshots/history.png" alt="Task history with the completed workshop question expanded to show its result.">
+    </a>
+    <figcaption><h3>Revisit a result</h3><p>Expand a completed task to read its saved result.</p></figcaption>
+  </figure>
+  <figure>
+    <a href="screenshots/tools.png" aria-label="Open full-size screenshot: Browse the tool library">
+      <img loading="lazy" width="1280" height="800" src="screenshots/tools.png" alt="The tool inventory with category filters, a search field and descriptions of browser tools.">
+    </a>
+    <figcaption><h3>Browse the tool library</h3><p>Explore the available browser, desktop and file tools by category.</p></figcaption>
+  </figure>
+  <figure>
+    <a href="screenshots/settings.png" aria-label="Open full-size screenshot: Configure your workspace">
+      <img loading="lazy" width="1280" height="800" src="screenshots/settings.png" alt="GhostDesk settings in a fresh guest workspace.">
+    </a>
+    <figcaption><h3>Configure your workspace</h3><p>Choose a model provider and review the settings for your desktop assistant.</p></figcaption>
+  </figure>
+  </div>
+</section>
+<section id="setup"><h2>Install on Windows</h2><ol>
+<li><strong>Unpack GhostDesk</strong><p>Extract the entire ZIP to a folder on your Windows PC. Launch GhostDesk.exe from that folder.</p></li>
+<li><strong>Open your workspace</strong><p>Choose guest mode or sign in. In Settings, enter the API key for your model provider.</p></li>
+<li><strong>Give it one task</strong><p>Choose Ask to discuss a file, or Act to run a workflow. Press Ctrl+K to find an earlier chat. For browser workflows, install Google Chrome.</p></li></ol></section>
+</main><footer>GhostDesk <a href="#home">Back to top &#8593;</a></footer>
+<script defer src="assets/prompt.js"></script><script src="demo.js"></script></body></html>

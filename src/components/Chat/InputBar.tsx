@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
-import { SendHorizonal, Sparkles, Square, Globe, RefreshCw, Link2, Paperclip, X, FileText, Image as ImageIcon } from 'lucide-react'
+import { SendHorizonal, Square, RefreshCw, Link2, Paperclip, X, FileText, Image as ImageIcon } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
 import './Chat.css'
 
@@ -17,6 +17,7 @@ const MAX_TOTAL_SIZE = 50 * 1024 * 1024
 const ACCEPTED_FILES = '.pdf,.docx,.xlsx,.xlsm,.pptx,.csv,.txt,.md,.json,.png,.jpg,.jpeg,.webp'
 
 export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { suggestedPrompt?: string; onSuggestionLoaded?: () => void }) {
+  const [mode, setMode] = useState<'act' | 'ask'>(() => sessionStorage.getItem('ghostdesk-mode') === 'ask' ? 'ask' : 'act')
   const [input, setInput] = useState('')
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -41,14 +42,14 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
 
   const connectChrome = async () => {
     setBrowserBusy(true)
-    setBrowserStatus('Connecting to your signed-in Chrome…')
+    setBrowserStatus('Connecting to your browser…')
     try {
       const res = await fetch('http://127.0.0.1:8765/api/browser/connect', { method: 'POST' })
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || 'Could not connect to Chrome.')
       setBrowserTabs(data.tabs || [])
       setIsChromeConnected(true)
-      setBrowserStatus(`Connected to your Chrome session${data.mode === 'demo' ? ' (demo profile)' : ''}.`)
+      setBrowserStatus(data.mode === 'demo' ? 'Connected to the isolated GhostDesk browser.' : 'Connected to your Chrome session.')
     } catch (err) {
       setIsChromeConnected(false)
       setBrowserStatus(err instanceof Error ? err.message : 'Could not connect to Chrome.')
@@ -124,8 +125,6 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
       timestamp: new Date()
     })
 
-    setInput('')
-
     // Send task command over WebSocket with conversation_id
     const wsSendMessage = useAppStore.getState().wsSendMessage
     let conversationId = useAppStore.getState().activeConversationId
@@ -159,7 +158,7 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
 
     let sent = false
     if (wsSendMessage) {
-      sent = wsSendMessage('task:start', { command: taskCommand, attachments, conversation_id: conversationId, user_id: userId })
+      sent = wsSendMessage('task:start', { mode, command: taskCommand, attachments, conversation_id: conversationId, user_id: userId })
     }
     
     if (!sent) {
@@ -169,7 +168,9 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
         content: "⚠️ **Connection Notice**: GhostDesk backend is currently reconnecting or busy. Please make sure the Python server is running, or wait a few seconds and send your message again.",
         timestamp: new Date()
       })
+      return
     } else {
+      setInput('')
       setAttachments([])
       setAttachmentError('')
     }
@@ -192,7 +193,7 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
     if (inputRef.current) {
       inputRef.current.style.height = 'auto'
     }
-  }, [input, attachments, isTaskRunning, isUploading, addMessage])
+  }, [input, mode, attachments, isTaskRunning, isUploading, addMessage])
 
   const handleFiles = async (fileList: FileList | File[]) => {
     if (isUploading) return
@@ -288,11 +289,21 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
     >
       {/* Quick Profile Selector Bar */}
       <div className="input-profile-bar">
-        <div className="input-profile-pill">
-          <Globe size={12} className="input-profile-icon" />
-          <span className="input-profile-title">Chrome:</span>
-          <button className="browser-connect-button" onClick={connectChrome} disabled={browserBusy} title="Attach to your currently open, signed-in Chrome">
-            <Link2 size={13} /> {browserBusy ? 'Connecting…' : 'Connect current Chrome'}
+        <label className="input-profile-pill">
+          <span className="input-profile-title">Mode</span>
+          <select aria-label="Mode" className="input-profile-select" value={mode} disabled={isTaskRunning}
+            onChange={event => {
+              const next = event.target.value === 'ask' ? 'ask' : 'act'
+              setMode(next)
+              sessionStorage.setItem('ghostdesk-mode', next)
+            }}>
+            <option value="ask">Ask a question</option>
+            <option value="act">Act with tools</option>
+          </select>
+        </label>
+        {mode === 'act' && <div className="input-profile-pill">
+          <button className="browser-connect-button" onClick={connectChrome} disabled={browserBusy} title="Connect the browser selected in Settings">
+            <Link2 size={13} /> {browserBusy ? 'Connecting…' : 'Connect browser'}
           </button>
           {browserTabs.length > 0 && <>
             <select className="input-profile-select browser-tab-select" value={browserTabs.find(t => t.selected)?.id || ''} onChange={e => selectChromeTab(e.target.value)} title="Choose the Chrome tab GhostDesk will automate">
@@ -300,8 +311,8 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
             </select>
             <button className="browser-refresh-button" onClick={refreshChromeTabs} title="Refresh Chrome tabs"><RefreshCw size={13} /></button>
           </>}
-        </div>
-        {browserStatus && <span className="browser-connection-status" title={browserStatus}>{browserStatus}</span>}
+        </div>}
+        {mode === 'act' && browserStatus && <span className="browser-connection-status" title={browserStatus}>{browserStatus}</span>}
       </div>
 
       {attachments.length > 0 && (
@@ -319,7 +330,6 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
       {attachmentError && <div className="attachment-error" role="alert">{attachmentError}</div>}
 
       <div className="input-bar">
-        <Sparkles size={18} className="input-bar-icon" />
         <button type="button" className="input-attach-button" onClick={() => fileInputRef.current?.click()} disabled={isTaskRunning || isUploading || attachments.length >= MAX_FILES} title="Attach files (PDF, Office documents, text, images; up to 5 files, 20 MB each)">
           <Paperclip size={17} />
         </button>
@@ -327,12 +337,13 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
         <textarea
           ref={inputRef}
           className="input-bar-input"
+          aria-label="Message GhostDesk"
           placeholder={
             isThinking
               ? (thinkingText || "Thinking and reviewing context...")
               : isTaskRunning
               ? "Task in progress..."
-              : "Ask GhostDesk to do something..."
+              : mode === "ask" ? "Ask about a file or this conversation..." : "Ask GhostDesk to do something..."
           }
           value={input}
           onChange={handleInput}
@@ -350,7 +361,7 @@ export default function InputBar({ suggestedPrompt, onSuggestionLoaded }: { sugg
           </button>
         ) : (
           <button
-            className={`input-bar-send ${input.trim() ? 'active' : ''}`}
+            className={`input-bar-send ${(input.trim() || attachments.length > 0) && !isUploading ? 'active' : ''}`}
             onClick={handleSend}
             disabled={(!input.trim() && attachments.length === 0) || isUploading}
             title="Send (Enter)"

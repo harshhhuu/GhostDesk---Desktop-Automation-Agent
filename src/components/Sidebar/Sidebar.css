@@ -392,3 +392,29 @@
   color: var(--status-error);
   background: rgba(232, 139, 139, 0.12);
 }
+
+.sidebar-search {
+  margin: 4px 12px 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-color, #d5d6df);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  font: inherit;
+  font-size: 12px;
+}
+.sidebar-select-chat {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.sidebar-conv-item:focus-within .sidebar-conv-delete { opacity: 1; }

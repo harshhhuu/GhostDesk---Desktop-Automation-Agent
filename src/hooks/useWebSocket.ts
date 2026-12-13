@@ -202,7 +202,7 @@ export function useWebSocket() {
               reasoning: payload.reasoning,
               timestamp: new Date()
             };
-            addMessage(assistantMsg);
+            if (!payload.conversation_id || payload.conversation_id === useAppStore.getState().activeConversationId) addMessage(assistantMsg);
             
             updateTask(payload.taskId, { 
               status: (payload.status as any) || (payload.error ? 'failed' : 'completed'),

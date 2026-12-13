@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS memory (
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_steps_task ON task_steps(task_id);
 CREATE INDEX IF NOT EXISTS idx_messages_time ON messages(created_at);
-CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id);
+
 CREATE INDEX IF NOT EXISTS idx_log_task ON action_log(task_id);
 CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id);
 CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC);

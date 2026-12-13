@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <title>GhostDesk</title>
+  <path fill="#153daf" fill-rule="evenodd" d="
+    M12 48C12 25 26 10 48 10s36 15 36 38v34a3 3 0 0 1-5 2l-11-9-10 9a3 3 0 0 1-4 0l-10-9-11 9a3 3 0 0 1-4 0l-7-6-6 5a2.5 2.5 0 0 1-4-2z
+    M28 34l16 12-16 12-5-6 9-6-9-6z
+    M50 51h18v7H50z"/>
+</svg>

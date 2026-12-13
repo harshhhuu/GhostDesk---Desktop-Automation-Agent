@@ -585,8 +585,8 @@ class TaskPlanner:
                 role = turn.get("role", "user").capitalize()
                 content = turn.get("content", "").strip()
                 # Truncate very long past messages (e.g. file dumps)
-                if len(content) > 500:
-                    content = content[:500] + "..."
+                if len(content) > 300:
+                    content = content[:300] + "..."
                 history_lines.append(f"- **{role}**: {content}")
             if history_lines:
                 history_str = "### Recent Conversation History:\n" + "\n".join(history_lines) + "\n\n"
