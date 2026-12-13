@@ -1,107 +1,173 @@
 <div align="center">
-  <img src="docs/ghostdesk-banner.svg" alt="GhostDesk — Desktop AI, With You in Control" width="100%" />
-  <br /><br />
-  <a href="https://github.com/harshhhuu/GhostDesk---Desktop-Automation-Agent/actions/workflows/ci.yml">
-    <img src="https://github.com/harshhhuu/GhostDesk---Desktop-Automation-Agent/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI Build" />
-  </a>
-  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-6E59CF?logo=windows&logoColor=white" alt="Windows 10/11" />
-  <img src="https://img.shields.io/badge/Electron-43-47848F?logo=electron&logoColor=white" alt="Electron 43" />
-  <img src="https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white" alt="React 19" />
-  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+" />
-  <img src="https://img.shields.io/badge/FastAPI-0.110%2B-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
-  <img src="https://img.shields.io/badge/License-MIT-22C55E" alt="MIT License" />
-  <br /><br />
-  <strong>Your autonomous AI coworker for Windows.</strong><br />
-  GhostDesk turns plain-language requests into visible, verifiable browser and desktop workflows — with human-in-the-loop guardrails built in.
-  <br /><br />
-  <a href="#capabilities">Capabilities</a> ·
-  <a href="#tech-stack">Tech Stack</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#tool-inventory-43-tools">Tool Inventory</a> ·
-  <a href="#getting-started">Getting Started</a> ·
-  <a href="docs/GUIDED_WORKFLOWS.md">Workflow Guide</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a>
+  <img src="website/brand/ghostdesk.png" width="80" alt="" />
+  <h1>GhostDesk for Windows</h1>
+  <p>Ask questions about your files or give GhostDesk a task to carry out on your desktop.</p>
+  <p><strong>v0.1.0 · Windows x64 · Portable ZIP · Draft release</strong></p>
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#try-an-invoice">Try an invoice</a> ·
+  <a href="#workflows">Workflows</a> ·
+  <a href="#development">Development</a> ·
+  <a href="#windows-package-and-website">Packaging</a>
 </div>
 
----
+![GhostDesk answering a question about a document in the desktop app](website/screenshots/ask.png)
 
-## Table of Contents
+## Getting started
 
-- [Overview](#overview)
-- [Capabilities](#capabilities)
-- [Tech Stack](#tech-stack)
-- [Architecture](#architecture)
-- [Tool Inventory (43 Tools)](#tool-inventory-43-tools)
-- [Getting Started](#getting-started)
-- [Guided Workflows & Demo Fixtures](#guided-workflows--demo-fixtures)
-- [Backend API & WebSocket](#backend-api--websocket)
-- [Project Structure](#project-structure)
-- [Development, Testing & CI](#development-testing--ci)
-- [Safety & Guardrails](#safety--guardrails)
-- [Contributing & License](#contributing--license)
+The v0.1.0 Windows package is in review. If you have the review ZIP, extract the **entire archive** and open `GhostDesk/GhostDesk.exe`. The package includes Electron and the Python service. You can also [run the app from source](#development).
 
----
+1. Choose **Continue as Guest** to start immediately, or **Continue with Google** to choose an account in your default browser and return to GhostDesk.
+2. Open **Settings**. Enter a Gemini API key and select a model, or leave the key blank and choose **Ollama (Local — Offline)** with Ollama running locally. The default local model is `llama3.2`. If needed, install it with `ollama pull llama3.2`.
+3. Click **Save Settings**, open **New Chat**, and choose a mode above the message box.
 
-## Overview
-
-**GhostDesk** is a Windows desktop application built with **Electron**, **React 19**, and a local **FastAPI** automation engine. Describe a task in natural language, inspect the generated execution plan, attach local files (PDF, Office docs, CSV, images), watch live progress from the **Floating Desktop Notch** or **Live View**, and review sensitive actions before anything irreversible happens.
-
-> **Safety First:** GhostDesk interacts with real applications, local files, and your browser session. Destructive file operations, password fields, checkout/payment pages, form submissions, and email dispatches include explicit review checkpoints.
-
----
-
-## Capabilities
-
-| Area | What GhostDesk Does |
+| Mode | What happens when you send a message |
 | --- | --- |
-| **Cognitive Task Planner** | Converts natural-language commands into structured JSON step plans (`backend/planner/task_planner.py`) using Gemini with conversation memory, attachment context, and active desktop window awareness. |
-| **Plan → Execute → Verify Loop** | Executes steps sequentially (`backend/executor/action_executor.py`) with DOM-first verification, COM property checks for Office files, and conservative end-of-task visual verification. |
-| **Real Chrome & Playwright** | Connects to your signed-in Chrome tabs via CDP (`/api/browser/connect`) or launches an isolated Playwright browser (`backend/automation/browser.py`). |
-| **Windows & Office COM** | Automates native Windows apps (Notepad, Paint sketching/flood-fill, File Explorer) and verifies Microsoft Word, Excel, and PowerPoint edits via Office COM (`pywin32` / `comtypes`). |
-| **Guided Business Workflows** | End-to-end pipelines for **Excel → Gmail Mail Merge**, **Certificate Generation**, **Invoice Extraction**, and **Recorded Web Form Replay**. |
-| **Floating Desktop Notch** | Always-on-top frameless Electron capsule (`electron/main.ts`, `src/components/Notch/DesktopNotch.tsx`) showing live step progress, status, and expandable mini-preview across workspaces. |
-| **Live View & Task History** | Real-time desktop frame streaming (`/api/screen/live`), searchable/filterable **Task History** with step timelines, and **Tools Manager** explorer. |
-| **Local-First Persistence** | Stores settings, task runs, conversations, and mail-merge state in local SQLite (`backend/db/database.py`, `backend/db/schema.sql`), with optional Firebase Google sign-in or Guest mode. |
+| **Ask a question** | The model answers using your message, recent conversation, and attached material. This path skips desktop and browser automation. |
+| **Act with tools** | GhostDesk can plan and run steps in applications, files, and browser tabs. Follow progress in **Live View** or the floating desktop notch. |
 
----
+## Try an invoice
 
-## Tech Stack
+Download the [sample invoice](demo/workflows/invoices/invoice-3.pdf) or use the copy in your checkout.
 
-| Layer | Technologies |
+**Ask a question** — Attach the PDF with the paperclip or drag it into the composer. Send this prompt, then check the answer against the original.
+
+> Who issued this invoice, and what is the total including currency?
+
+**Act with tools** — Copy the full path to the [sample invoice folder](demo/workflows/invoices) on your computer and substitute it for the placeholder below.
+
+> Extract the invoices in `<full path to invoices>` into an Excel workbook. Flag any totals that need review and group the validated totals by currency.
+
+Open the workbook and compare a row with its source PDF. The invoice workflow flags scanned documents for manual review. It currently requires selectable text for extraction.
+
+The chat composer accepts **up to five files per message, 20 MB each**. Supported extensions are `.pdf`, `.docx`, `.xlsx`, `.xlsm`, `.pptx`, `.csv`, `.txt`, `.md`, `.json`, `.png`, `.jpg`, `.jpeg`, and `.webp`. Image interpretation depends on the selected model.
+
+## Workflows
+
+| Task | Start with | Review |
+| --- | --- | --- |
+| Generate certificates | [Attendance sheet](demo/workflows/attendance.xlsx) and [Word template](demo/workflows/certificate_template.docx) | Participant names and generated PDFs before distribution |
+| Reconcile invoices | [Three sample PDFs](demo/workflows/invoices) | Extracted fields, duplicate numbers, arithmetic discrepancies, and currency totals |
+| Repeat a web form | [Practice form](demo/workflows/registration.html) and [sample rows](demo/workflows/form_rows.xlsx) | Recorded field mappings and a fill-only rehearsal before submission |
+| Personalize Gmail drafts | [Sample contacts](demo/contacts.xlsx) | Recipients, message previews, and attachments before approving a send |
+
+See the [guided walkthroughs](docs/GUIDED_WORKFLOWS.md) and [mail merge guide](docs/MAIL_MERGE.md). Replace the example file paths with your own. Native Office automation requires the corresponding Microsoft Office desktop applications.
+
+### Choose a browser session
+
+Install Chrome for browser workflows. Choose **Settings → Browser session**, save the setting, and select **Act with tools → Connect browser** in chat.
+
+- **Current Chrome session** attaches to a Chrome session where you enabled remote debugging. Approve the connection in Chrome, then choose the intended tab in GhostDesk.
+- **Isolated GhostDesk browser** opens a separate persistent browser profile. Sign in there if the workflow needs an account.
+
+### Find your work
+
+| Shortcut | Action |
 | --- | --- |
-| **Desktop Shell** | Electron 43, electron-vite 5, IPC Preload Bridge, Global Shortcut (`Ctrl+Shift+G`), Frameless Desktop Notch |
-| **Frontend UI** | React 19, TypeScript, Zustand 5, Lucide Icons, `react-markdown` + `remark-gfm`, Firebase Auth |
-| **Backend Server** | Python 3.10+, FastAPI, Uvicorn, WebSockets (`/ws`), Pydantic |
-| **AI & Context** | `google-genai` (Gemini models), optional local Ollama fallback, `mss` + `Pillow` live screen context, `pypdf` |
-| **Automation** | Playwright (Chromium / Chrome CDP), `pyautogui`, `uiautomation`, `pywin32`, `comtypes`, `openpyxl`, `python-docx`, `python-pptx` |
-| **Database** | SQLite (`ghostdesk.db` / `mail_merge.db`) |
+| `Ctrl+Shift+G` | Bring GhostDesk forward and focus the composer |
+| `Ctrl+K` | Search conversation titles |
+| `Enter` / `Shift+Enter` | Send a message / insert a line break |
+| `Esc` | Request cancellation of a running task |
 
----
+| Task history | Tool library |
+| --- | --- |
+| [![Completed task and saved result](website/screenshots/history.png)](website/screenshots/history.png) | [![Searchable desktop and browser tools](website/screenshots/tools.png)](website/screenshots/tools.png) |
+
+### Data and permissions
+
+The packaged app stores its database and local working files under `%APPDATA%\GhostDesk`. Chat history is saved on the device. The configured model provider receives the context needed for a request, which can include conversation excerpts, file contents, images, or desktop context. Guest mode controls sign-in. The provider setting determines where model requests go.
+
+[Settings](website/screenshots/settings.png) includes controls for deletion confirmation, password entry, and email approval. Act mode can change real files and interact with signed-in tabs. Check the selected tab, output location, and recipients before proceeding.
+
+## Development
+
+Use Windows x64, Git, Node.js 22.12+ or 24, and Python 3.12. Run these commands in PowerShell.
+
+```powershell
+git clone https://github.com/harshhhuu/GhostDesk---Desktop-Automation-Agent.git
+Set-Location GhostDesk---Desktop-Automation-Agent
+npm ci
+py -3.12 -m venv backend/.venv
+.\backend\.venv\Scripts\Activate.ps1
+python -m pip install -r backend/requirements.txt
+npm run dev
+```
+
+Keep the virtual environment active. Electron starts the backend using `python` from the current environment. The development command also builds the browser sign-in page.
+
+### Checks
+
+Run from the repository root with the Python environment active.
+
+```powershell
+python -m pip install pytest
+python -m pytest backend/tests -q
+npx tsc -b --pretty false
+npm run build
+npm run build:website
+```
+
+The [Windows CI workflow](.github/workflows/ci.yml) runs dependency installation, the web TypeScript check, and the Electron build on pull requests targeting `main` or `test`. Run the backend suite and website build locally as well.
+
+## Windows package and website
+
+After installing the dependencies above, run these commands on Windows x64.
+
+```powershell
+npm run package
+npm run build:website
+python -m http.server 4173 --bind 127.0.0.1 --directory website
+```
+
+Open [the local download page](http://127.0.0.1:4173/). The website includes a sample-driven demo, screenshots, and workflow guides. The demo uses example results. Use the desktop app to run a workflow on your files.
+
+The [packaging script](scripts/package-windows.py) freezes the Python service with PyInstaller, builds the Electron app, and writes `website/downloads/GhostDesk-Windows-x64.zip`. The ZIP is excluded from Git, so a fresh checkout needs the packaging step before the local download works.
+
+For a new release, check the version, displayed file size, and download link in [website/index.html](website/index.html). The `build` query value uses the first 12 hexadecimal characters of the archive's SHA-256 hash in lowercase. Verify the downloaded copy against the generated ZIP with `Get-FileHash` before publishing.
 
 ## Architecture
 
 ```mermaid
-flowchart LR
-    U[User] --> UI[Electron + React 19 App]
-    U --> NOTCH[Floating Desktop Notch]
-    UI <-->|WebSocket & REST · localhost:8765| API[FastAPI Backend]
-    NOTCH <-->|WebSocket · localhost:8765| API
-    API --> PLAN[Gemini Task Planner]
-    API --> EXEC[ActionExecutor · Plan / Execute / Verify]
-    EXEC --> BROWSER[Playwright / Chrome CDP]
-    EXEC --> DESKTOP[Windows UI · Office COM · Paint]
-    EXEC --> WF[Mail Merge · Certificates · Invoices · Forms]
-    API --> DB[(Local SQLite · Conversations & Tasks)]
+flowchart TD
+    UI[Electron + React] <-->|REST and WebSocket| API[Local FastAPI service]
+    API -->|Ask| Answer[Model response with conversation and file context]
+    API -->|Act| Planner[Task planner]
+    Planner --> Executor[Action executor]
+    Executor --> Browser[Playwright and Chrome]
+    Executor --> Desktop[Windows and Office]
+    Executor --> Workflows[Invoices, certificates, forms and mail]
+    API <--> DB[(SQLite)]
 ```
 
-For a deeper breakdown of IPC, WebSocket events, and execution verification, see [`docs/architecture.md`](docs/architecture.md).
+The [Electron bridge](electron/python-bridge.ts) manages the service on `127.0.0.1:8765`. Electron supplies a per-launch session header for desktop REST and WebSocket requests. Requests outside that session can return HTTP 403.
 
----
-
-## Tool Inventory (43 Tools)
+| Code | Responsibility |
+| --- | --- |
+| [electron/](electron/) and [src/browser-login.ts](src/browser-login.ts) | Main window, floating notch, IPC, and browser-based Google sign-in |
+| [src/components/](src/components/) and [src/stores/](src/stores/) | React views, chat composer, and Zustand state |
+| [backend/main.py](backend/main.py) | REST endpoints, WebSocket events, attachments, and Ask/Act routing |
+| [backend/llm/](backend/llm/) and [backend/planner/](backend/planner/) | Gemini, Ollama fallback, and task planning |
+| [backend/executor/](backend/executor/) and [backend/automation/](backend/automation/) | Tool execution, workflow handling, and result checks |
+| [backend/db/](backend/db/) | SQLite schema and persistence |
 
 <details>
-<summary><strong>Click to expand all 43 sandboxed tools across Browser, Desktop &amp; Office, and Files &amp; OS</strong></summary>
+<summary>Local API and WebSocket events</summary>
+
+| Endpoint / Channel | Purpose |
+| --- | --- |
+| `WS /ws` | Real-time task lifecycle (`task:start`, `task:thinking`, `task:plan`, `task:step:start`, `task:step:done`, `task:complete`, `task:cancel`, `mail:approve`, `workflow:respond`). |
+| `POST /api/command` | Submit a command over HTTP. |
+| `POST /api/attachments` · `DELETE /api/attachments/{id}` | Upload/remove task attachments (PDF, Office, CSV, JSON, images). |
+| `POST /api/browser/connect` · `GET /api/browser/tabs` · `POST /api/browser/tabs/select` | Connect the configured browser session, list open tabs, and select a target. |
+| `GET /api/screen/live` | Capture current foreground app, window title, and desktop screenshot for Live View. |
+| `GET /api/tasks` | Retrieve persisted task execution history. |
+| `GET / POST /api/settings/all` · `GET /api/chrome/profiles` | Persist API keys, model selection, safety toggles, and browser session preferences. |
+| `POST / GET / PUT / DELETE /api/conversations/...` | Manage per-user conversation threads and message history. |
+| `GET /health` | Backend health check. |
+
+</details>
+
+<details>
+<summary>Tool inventory</summary>
 
 ### Browser Tools (20)
 `navigate` · `click` · `type` · `extract_text` · `screenshot` · `scroll` · `wait` · `keyboard` · `keyboard_combo` · `select_option` · `check_checkbox` · `upload_file` · `download_file` · `new_tab` · `switch_tab` · `close_tab` · `hover` · `drag_drop` · `go_back` · `go_forward`
@@ -114,146 +180,8 @@ For a deeper breakdown of IPC, WebSocket events, and execution verification, see
 
 </details>
 
----
+See the [architecture guide](docs/architecture.md) for more detail.
 
-## Getting Started
+## Contributing and license
 
-GhostDesk targets **Windows 10 / 11** and requires **Node.js 20+**, **Python 3.10+**, and **Git**. Office COM workflows require Microsoft Word/Excel installed locally.
-
-```powershell
-# 1. Clone the repository
-git clone https://github.com/harshhhuu/GhostDesk---Desktop-Automation-Agent.git
-cd GhostDesk---Desktop-Automation-Agent
-
-# 2. Install frontend dependencies
-npm ci
-
-# 3. Create and activate the Python virtual environment
-py -3 -m venv backend/.venv
-.\backend\.venv\Scripts\Activate.ps1
-python -m pip install -r backend/requirements.txt
-
-# 4. Launch GhostDesk (Electron + Vite + FastAPI backend)
-npm run dev
-```
-
-The Electron process spawns the Python backend using `python` from `PATH`, so keep `backend/.venv` activated when running `npm run dev`. On first launch, open **Settings** in the sidebar to configure your **Gemini API key** and choose a **Browser session**. Select **Current Chrome session** to attach and choose a tab in chat, or **Isolated GhostDesk browser** to keep separate logins. Never commit API keys or `.db` files.
-
----
-
-## Guided Workflows & Demo Fixtures
-
-Ready-to-run sample files and step-by-step prompts are documented in [`docs/GUIDED_WORKFLOWS.md`](docs/GUIDED_WORKFLOWS.md) and [`docs/MAIL_MERGE.md`](docs/MAIL_MERGE.md):
-
-1. **Certificate Generation** (`backend/automation/certificates.py`) — Merge `demo/workflows/attendance.xlsx` with `demo/workflows/certificate_template.docx` into PDFs.
-2. **Invoice Extraction** (`backend/automation/invoice_workflow.py`) — Extract structured fields from `demo/workflows/invoices/` into an Excel review workbook.
-3. **Guided Form Replay** (`backend/automation/form_workflow.py`) — Record a web form once on `demo/workflows/registration.html`, map columns from `demo/workflows/form_rows.xlsx`, and run a fill-only rehearsal or verified submission.
-4. **Excel → Gmail Mail Merge** (`backend/automation/mail_merge.py` & `bulk_email`) — Validate recipients from `demo/contacts.xlsx`, preview every personalized message in-app (`MailCampaign.tsx`), and dispatch with per-row tracking.
-
----
-
-## Backend API & WebSocket
-
-The local FastAPI server (`backend/main.py`) runs on `http://127.0.0.1:8765` and exposes:
-
-| Endpoint / Channel | Purpose |
-| --- | --- |
-| `WS /ws` | Real-time task lifecycle (`task:start`, `task:thinking`, `task:plan`, `task:step:start`, `task:step:done`, `task:complete`, `task:cancel`, `mail:approve`, `workflow:respond`). |
-| `POST /api/command` | Submit a command over HTTP. |
-| `POST /api/attachments` · `DELETE /api/attachments/{id}` | Upload/remove task attachments (PDF, Office, CSV, JSON, images). |
-| `POST /api/browser/connect` · `GET /api/browser/tabs` · `POST /api/browser/tabs/select` | Attach to a live Chrome CDP session and select the active target tab. |
-| `GET /api/screen/live` | Capture current foreground app, window title, and desktop screenshot for Live View. |
-| `GET /api/tasks` | Retrieve persisted task execution history. |
-| `GET / POST /api/settings/all` · `GET /api/chrome/profiles` | Persist API keys, model selection, safety toggles, and detect Chrome profiles. |
-| `POST / GET / PUT / DELETE /api/conversations/...` | Manage per-user conversation threads and message history. |
-| `GET /health` | Backend health check. |
-
----
-
-## Project Structure
-
-```text
-GhostDesk---Desktop-Automation-Agent/
-├── .github/
-│   ├── workflows/ci.yml              # Windows CI: TypeScript check + Electron Vite build
-│   ├── pull_request_template.md      # PR checklist & verification template
-│   └── CODEOWNERS
-├── electron/
-│   ├── main.ts                       # Main window, frameless Desktop Notch window, IPC handlers
-│   ├── preload.ts                    # Context-isolated electronAPI bridge
-│   └── python-bridge.ts              # FastAPI subprocess lifecycle manager
-├── src/
-│   ├── components/
-│   │   ├── Auth/                     # Google Sign-In & Guest onboarding
-│   │   ├── Chat/                     # ChatView, InputBar, MessageBubble, MailCampaign, WorkflowReview
-│   │   ├── LiveView/                 # Real-time desktop & execution stream monitor
-│   │   ├── Notch/                    # Always-on-top DesktopNotch pill & expanded live card
-│   │   ├── Settings/                 # Model, Chrome profile, and safety guardrail toggles
-│   │   ├── Sidebar/                  # Navigation, searchable chat history, agent status
-│   │   ├── Tasks/                    # Filterable Task History & step timeline cards
-│   │   ├── Tools/                    # 43-tool capability explorer
-│   │   └── ui/                       # Global Toast notification system
-│   ├── hooks/useWebSocket.ts         # Shared WebSocket client for Main & Notch windows
-│   └── stores/                       # Zustand appStore & TypeScript definitions
-├── backend/
-│   ├── automation/                   # Browser, Desktop/Paint, Certificates, Invoices, Forms, Mail Merge
-│   ├── context/screen_context.py     # Active window & live screenshot capture
-│   ├── db/                           # SQLite schema & persistence helpers
-│   ├── executor/action_executor.py   # Plan -> Execute -> Verify loop + Office COM verification
-│   ├── llm/provider.py               # Gemini & Ollama provider abstraction
-│   ├── planner/task_planner.py       # Natural language -> JSON TaskPlan generator
-│   ├── tests/                        # Pytest suite (workflows, mail merge, attachments)
-│   ├── main.py                       # FastAPI app, REST routes, WebSocket hub
-│   └── requirements.txt
-├── demo/                             # Synthetic Excel/Word/PDF/HTML fixtures for demos & tests
-└── docs/                             # Architecture, workflow guides, banner SVG, project docs
-```
-
----
-
-## Development, Testing & CI
-
-```powershell
-# Run in development (Electron + Vite + FastAPI)
-npm run dev
-
-# Build production bundles (main, preload, renderer)
-npm run build
-
-# Strict TypeScript check
-npx tsc --noEmit -p tsconfig.web.json
-
-# Package Windows installer via electron-builder
-npm run package
-
-# Run backend pytest suite (with backend/.venv activated)
-python -m pip install pytest
-python -m pytest backend/tests
-```
-
-Every pull request targeting `main` or `test` runs `.github/workflows/ci.yml` on `windows-latest` (`npm ci`, `npx tsc --noEmit -p tsconfig.web.json`, `npm run build`).
-
----
-
-## Safety & Guardrails
-
-- **Email & Bulk Campaign Review:** Pauses before sending (`ask_before_email`) and displays every recipient and personalized draft for explicit approval.
-- **Payment Boundary Protection:** Automatically stops before final payment/checkout submissions on booking and shopping sites.
-- **Credential & File Guardrails:** Blocks automated password entry (`no_auto_password`) and confirms destructive file deletions (`confirm_delete`).
-- **Honest Verification:** Reports partial or inconclusive outcomes transparently rather than marking unverified steps as complete.
-
----
-
-## Windows review build
-
-Run `npm ci` and `npm run package` on Windows x64 with Node.js and Python 3.12. The packaging script freezes the backend in an isolated environment and writes `website/downloads/GhostDesk-Windows-x64.zip`. Extract the whole archive and launch `GhostDesk.exe`. The portable package includes Electron and Python. Browser automation uses an installed copy of Chrome.
-
-Open `website/index.html` for the local download page. In the app, choose **Ask** for questions about attachments and recent conversation history, or **Act** for desktop workflows. **Ctrl+K** searches conversation titles. Configure a model provider in Settings or use the local Ollama fallback.
-
-After local review and the public GitHub release, create the GhostDesk SaaS walkthrough in Higgsfield.
-
-## Contributing & License
-
-Contributions are welcome! Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request.
-
-Licensed under the **MIT License** (`package.json`).
+Read the [contribution guide](CONTRIBUTING.md) before opening a pull request. GhostDesk is distributed under the [MIT License](LICENSE).
