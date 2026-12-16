@@ -6,7 +6,13 @@ import { createRoot } from "react-dom/client";
 import GlyphMoundVoiceInput from "./components/ui/glyph-mound-voice-input";
 import "./prompt.css";
 
-const scrolling = new Lenis({ autoRaf: true, lerp: 0.085, respectReducedMotion: true });
+const scrolling = new Lenis({
+  autoRaf: true,
+  lerp: 0.18,
+  wheelMultiplier: 1.05,
+  smoothWheel: true,
+  respectReducedMotion: true,
+});
 
 // Keep a single scroll owner for in-page links. Native fragment navigation would
 // jump to the destination before Lenis finishes its first animation frame.

@@ -124,6 +124,8 @@ h3 { margin: 0; }
 }
 #site-entry::backdrop { background: transparent; }
 #site-entry[open] { display: grid; place-items: center; }
+html.entry-pending body { overflow: hidden; }
+html.entry-pending #site-entry { display: grid; place-items: center; z-index: 9999; }
 #site-entry.entry-leaving { opacity: 0; }
 .entry-renderer { position: relative; width: min(100vw, 540px); height: min(90svh, 500px); overflow: hidden; }
 .entry-fallback { position: absolute; inset: 0; margin: auto; display: block; }

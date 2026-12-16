@@ -53,6 +53,7 @@ export function showSiteEntry(scrolling: Lenis) {
   window.addEventListener("pagehide", enter);
   window.addEventListener("hashchange", enter);
   dialog.showModal();
+  document.documentElement.classList.remove("entry-pending");
   scrolling.stop();
   root.render(
     <GlassIconReveal className="entry-renderer" logo={ghostdeskMark} label="GhostDesk logo"
